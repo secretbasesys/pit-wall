@@ -206,7 +206,7 @@ const UI = {
           <div class="poster" id="poster">
             <div class="posterBg" id="posterBg"></div>
             <div class="posterInner">
-              <div class="pNum">${run.round + 1}</div>
+              <div class="pNum">R${run.round + 1}</div>
               <div class="pName">${esc(track.name)}</div>
               <canvas class="minimap" id="miniCv"></canvas>
               <div class="pMeta"><span>${(track.len / 1000).toFixed(1)} km</span><span>${lapsFor(track)}랩</span><span class="${rainChance >= 30 ? 'warn' : ''}">비 ${rainChance}%</span></div>

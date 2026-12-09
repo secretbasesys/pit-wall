@@ -205,10 +205,16 @@ h2.sec small { font-family: var(--fb); font-size: 10px; font-weight: 500; color:
 }
 .posterInner { position: relative; padding: 8px 10px 9px; min-height: 138px; display: flex; flex-direction: column; }
 .pNum {
-  font-family: var(--fn); font-size: 46px; line-height: .9; color: var(--red);
-  text-shadow: 2px 2px 0 rgba(239,230,210,.55);
+  align-self: flex-start;
+  font-family: var(--fn); font-size: 40px; line-height: .95; color: var(--cream);
+  background: var(--red); padding: 0 7px 2px; box-shadow: 3px 3px 0 rgba(27,23,18,.45);
 }
-.pName { font-family: var(--fh); font-size: 21px; line-height: 1; letter-spacing: -.01em; margin-top: 1px; }
+.pName {
+  align-self: flex-start;
+  font-family: var(--fh); font-size: 20px; line-height: 1.05; letter-spacing: -.01em;
+  margin-top: 4px; color: var(--ink); background: var(--cream); padding: 3px 7px;
+  box-shadow: 3px 3px 0 rgba(27,23,18,.35); max-width: 82%;
+}
 .minimap { position: absolute; right: 8px; top: 8px; }
 .pMeta { margin-top: auto; display: flex; gap: 6px; font-family: var(--fn); font-size: 10.5px; letter-spacing: .05em; }
 .pMeta span { background: rgba(27,23,18,.82); color: var(--cream); padding: 2.5px 6px; }
@@ -2587,7 +2593,7 @@ const UI = {
           <div class="poster" id="poster">
             <div class="posterBg" id="posterBg"></div>
             <div class="posterInner">
-              <div class="pNum">${run.round + 1}</div>
+              <div class="pNum">R${run.round + 1}</div>
               <div class="pName">${esc(track.name)}</div>
               <canvas class="minimap" id="miniCv"></canvas>
               <div class="pMeta"><span>${(track.len / 1000).toFixed(1)} km</span><span>${lapsFor(track)}랩</span><span class="${rainChance >= 30 ? 'warn' : ''}">비 ${rainChance}%</span></div>
