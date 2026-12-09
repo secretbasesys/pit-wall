@@ -461,17 +461,15 @@ h2.sec small { font-family: var(--fb); font-size: 10px; font-weight: 500; color:
   .partCard { grid-template-columns: 30px 1fr; }
   .screen.race {
     grid-template-columns: 1fr 340px;
-    grid-template-rows: auto 1fr auto;
-    grid-template-areas: "top top" "map side" "map side";
+    grid-template-rows: auto 1fr;
+    grid-template-areas: "top top" "map side";
   }
-  .rTop { grid-area: top; }
-  .mapWrap { grid-area: map; }
   .focus { display: none; }
-  .radio { grid-area: auto; }
-  .tower { grid-area: auto; }
-  .calls { grid-area: auto; }
-  .screen.race > .radio, .screen.race > .tower, .screen.race > .calls { }
-  .sideCol { display: flex; flex-direction: column; }
+  .side { border-left: 2px solid var(--ink); }
+  .tower { justify-content: space-around; }
+  .tower li { padding: 3px 12px; font-size: 12.5px; }
+  .tower .tn { font-size: 12.5px; }
+  .tower .tp { font-size: 12px; }
   .tTitle { font-size: 96px; }
   .poster { max-width: 620px; }
 }
