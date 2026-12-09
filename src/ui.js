@@ -347,7 +347,7 @@ const UI = {
         </header>
         <div class="scroller">
           <div class="resHero">
-            <div class="resPos"><small>${out.dnf ? '리타이어' : 'FINISH'}</small><b>P${10 - 0 + (out.dnf ? 10 : out.pos) === 10 && out.dnf ? '—' : (out.dnf ? '—' : out.pos)}</b></div>
+            <div class="resPos"><small>${out.dnf ? 'RETIRED' : 'FINISH'}</small><b>${out.dnf ? '—' : 'P' + out.pos}</b></div>
             <div class="resMeta">
               <div class="rmBig">+${out.pts}<span>점</span></div>
               <div class="rmSub">상금 ${out.prize.toLocaleString()} · ★${out.trophies}</div>
@@ -546,7 +546,8 @@ function fmtWx(R) {
 }
 function whyNote(a, out) {
   if (!a) return '';
-  const worst = a.rows.slice().filter(r => r.k !== '교통·실수').sort((x, y) => y.v - x.v)[0];
+  if (out && out.dnf) return '리타이어입니다. 포인트를 얻지 못했습니다 — 다음 레이스에서 만회해야 합니다.';
+  const worst = a.rows.slice().sort((x, y) => y.v - x.v)[0];
   if (!worst) return '';
   if (worst.v <= 0.4) return '모든 항목에서 밀리지 않았습니다. 세팅이 트랙에 맞았습니다.';
   return `가장 큰 손실은 ${worst.k}(${worst.v.toFixed(1)}초). 다음 레이스에서 이 항목을 줄여야 합니다.`;
