@@ -286,8 +286,8 @@ function analyzeRace(R) {
   const rest = gap - sum;
   rows.push({ k: '차량·드라이버', v: car, hint: '차와 드라이버의 기본 속도 차' });
   rows.push({ k: '세팅', v: setupR, hint: '엔진·에어로 선택의 효과' });
-  rows.push({ k: '타이어', v: tyre, hint: '타이어가 닳은 만큼 잃은 시간' });
-  rows.push({ k: '날씨', v: weather, hint: '젖은 노면과 타이어 선택' });
+  rows.push({ k: '타이어 마모', v: tyre, hint: '타이어가 닳은 만큼 잃은 시간' });
+  rows.push({ k: '타이어 선택', v: weather, hint: '고른 컴파운드와 노면의 궁합' });
   rows.push({ k: '피트', v: pitDelta, hint: '피트 횟수와 정비 시간' });
   rows.push({ k: '손상', v: dmg, hint: '접촉으로 상한 차' });
   rows.push({ k: '교통·실수', v: rest, hint: '막힘, 미스, 그 밖의 것' });
