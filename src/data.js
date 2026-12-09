@@ -1,0 +1,205 @@
+/* ============ PIT WALL · data ============ */
+'use strict';
+
+const PAL = {
+  paper: '#efe6d2', paper2: '#e4d7bb', paper3: '#d5c5a2', cream: '#f8f1de',
+  ink: '#1b1712', ink2: '#463c2e', ink3: '#6d5f4b',
+  red: '#cf3a2b', red2: '#9e2a1e', teal: '#1d5f77', teal2: '#14465a',
+  gold: '#d99a2b', gold2: '#b2791a', green: '#4a6b3a'
+};
+
+const TIRE = {
+  S: { id: 'S', name: '소프트', short: 'S', dry: 1.055, damp: 0.80, wet: 0.62, wear: 1.55, color: '#cf3a2b' },
+  M: { id: 'M', name: '미디엄', short: 'M', dry: 1.000, damp: 0.78, wet: 0.61, wear: 1.00, color: '#d99a2b' },
+  H: { id: 'H', name: '하드', short: 'H', dry: 0.958, damp: 0.755, wet: 0.60, wear: 0.70, color: '#f2ead8' },
+  I: { id: 'I', name: '인터', short: 'I', dry: 0.860, damp: 1.005, wet: 0.95, wear: 0.95, color: '#4a8f3a' },
+  W: { id: 'W', name: '풀웻', short: 'W', dry: 0.800, damp: 0.950, wet: 1.045, wear: 0.85, color: '#1d5f77' }
+};
+
+/* chassis: base stats 0..100 */
+const CHASSIS = [
+  { id: 'cigar', name: '시가', sub: '직선의 왕', img: 'car_cigar', power: 64, aero: 44, chassis: 48,
+    trait: '직선에서 가장 빠르다', unlock: 0 },
+  { id: 'coupe', name: '쿠페', sub: '균형형', img: 'car_coupe', power: 54, aero: 54, chassis: 54,
+    trait: '어디서나 무난하다', unlock: 0 },
+  { id: 'junior', name: '주니어', sub: '가벼운 몸', img: 'car_junior', power: 46, aero: 58, chassis: 56,
+    trait: '타이어를 덜 먹는다', unlock: 0 },
+  { id: 'wedge', name: '쐐기', sub: '코너 사냥꾼', img: 'car_wedge', power: 52, aero: 66, chassis: 44,
+    trait: '코너에서 빠르다', unlock: 300 },
+  { id: 'sedan', name: '세단', sub: '철인', img: 'car_sedan', power: 46, aero: 42, chassis: 68,
+    trait: '잘 고장나지 않는다', unlock: 380 },
+  { id: 'stock', name: '스톡', sub: '강철 심장', img: 'car_stock', power: 60, aero: 38, chassis: 62,
+    trait: '힘으로 미는 차', unlock: 460 }
+];
+
+/* drivers: pace, wet, smooth, brave, cons */
+const DRIVERS = [
+  { id: 'han', name: '한도윤', img: 'dr_veteran', age: 44, pace: 68, wet: 72, smooth: 76, brave: 58, cons: 82,
+    trait: '노련하다 · 실수가 적다', unlock: 0 },
+  { id: 'lia', name: '리아 페레스', img: 'dr_prodigy', age: 21, pace: 76, wet: 58, smooth: 52, brave: 74, cons: 48,
+    trait: '빠르지만 들쭉날쭉', unlock: 0 },
+  { id: 'marco', name: '마르코 비안키', img: 'dr_rainmaster', age: 33, pace: 66, wet: 92, smooth: 64, brave: 62, cons: 70,
+    trait: '비에서 강하다', unlock: 0 },
+  { id: 'emil', name: '에밀 뒤부아', img: 'dr_smooth', age: 36, pace: 64, wet: 62, smooth: 92, brave: 44, cons: 78,
+    trait: '타이어를 아낀다', unlock: 0 },
+  { id: 'kang', name: '강태오', img: 'dr_aggressive', age: 27, pace: 72, wet: 54, smooth: 44, brave: 92, cons: 52,
+    trait: '추월에 미쳐 있다', unlock: 0 },
+  { id: 'hart', name: '알렉산더 폰 하르트', img: 'dr_aristocrat', age: 39, pace: 62, wet: 66, smooth: 70, brave: 46, cons: 84,
+    trait: '흔들리지 않는다', unlock: 0 },
+  { id: 'park', name: '박세운', img: 'dr_mechanic', age: 31, pace: 60, wet: 60, smooth: 66, brave: 56, cons: 74,
+    trait: '기계를 이해한다 · 고장 -', unlock: 0 },
+  { id: 'raoul', name: '라울 멘데스', img: 'dr_champion', age: 34, pace: 84, wet: 70, smooth: 62, brave: 78, cons: 66,
+    trait: '챔피언 · 모든 것이 빠르다', unlock: 260 },
+  { id: 'yuna', name: '서유나', img: 'dr_woman', age: 29, pace: 74, wet: 68, smooth: 60, brave: 70, cons: 72,
+    trait: '차갑게 계산한다', unlock: 220 },
+  { id: 'ddol', name: '뚱보 보리스', img: 'dr_bigsmile', age: 41, pace: 58, wet: 50, smooth: 58, brave: 64, cons: 60,
+    trait: '무거운 몸으로 버틴다', unlock: 0 },
+  { id: 'min', name: '민재우', img: 'dr_nervous', age: 19, pace: 70, wet: 56, smooth: 54, brave: 60, cons: 40,
+    trait: '재능은 있지만 긴장한다', unlock: 0 },
+  { id: 'scar', name: '카이 뮐러', img: 'dr_scar', age: 42, pace: 66, wet: 74, smooth: 68, brave: 66, cons: 76,
+    trait: '오래 살아남은 자', unlock: 0 }
+];
+
+/* rivals: team, driver-id, base car */
+const TEAMS = [
+  { id: 'rosso', name: '로쏘 코르사', car: '시가', power: 60, aero: 50, chassis: 52 },
+  { id: 'berga', name: '베르가모', car: '쿠페', power: 56, aero: 56, chassis: 52 },
+  { id: 'high', name: '하이랜드', car: '쐐기', power: 54, aero: 62, chassis: 46 },
+  { id: 'kuro', name: '쿠로사와', car: '주니어', power: 50, aero: 58, chassis: 56 },
+  { id: 'atl', name: '애틀랜틱', car: '스톡', power: 62, aero: 42, chassis: 58 },
+  { id: 'monte', name: '몬테로사', car: '쿠페', power: 58, aero: 54, chassis: 54 },
+  { id: 'blue', name: '블루버드', car: '시가', power: 58, aero: 48, chassis: 50 },
+  { id: 'grana', name: '그라나다', car: '쐐기', power: 50, aero: 60, chassis: 48 },
+  { id: 'nord', name: '노르드 크라프트', car: '세단', power: 48, aero: 46, chassis: 62 }
+];
+
+/* parts: slot engine|tyre|aero|chassis ; mod keys: power aero chassis wear pit reliab fuel */
+const PARTS = [
+  { id: 'e1', slot: 'engine', name: '표준 크랭크', rar: 0, mod: { power: 5 }, trait: '기본 엔진' },
+  { id: 'e2', slot: 'engine', name: '트윈캠 헤드', rar: 1, mod: { power: 10, chassis: -2 }, trait: '회전수 +, 내구 -' },
+  { id: 'e3', slot: 'engine', name: '슈퍼차저', rar: 2, mod: { power: 17, chassis: -5, fuel: 0.06 }, trait: '직선 강화 · 연료 많이 먹음' },
+  { id: 'e4', slot: 'engine', name: '드라이 섬프', rar: 1, mod: { power: 6, chassis: 4 }, trait: '오일 압력 안정' },
+  { id: 'e5', slot: 'engine', name: '리밋 엔진', rar: 2, mod: { power: 13, reliab: 0.4 }, trait: '고장 확률 절반' },
+  { id: 'e6', slot: 'engine', name: '늑대의 심장', rar: 3, mod: { power: 22, chassis: -6, fuel: 0.05 }, trait: '전설 · 최강 출력' },
+  { id: 't1', slot: 'tyre', name: '표준 타이어', rar: 0, mod: { aero: 2 }, trait: '기본 타이어' },
+  { id: 't2', slot: 'tyre', name: '소프트 컴파운드', rar: 1, mod: { aero: 5, wear: 0.12 }, trait: '그립 + · 빨리 닳음' },
+  { id: 't3', slot: 'tyre', name: '내마모 컴파운드', rar: 2, mod: { aero: -1, wear: -0.16 }, trait: '타이어 오래 간다' },
+  { id: 't4', slot: 'tyre', name: '레인 마스터', rar: 2, mod: { aero: 1, wear: -0.06 }, trait: '젖은 노면 +8%' },
+  { id: 't5', slot: 'tyre', name: '와이드 휠', rar: 1, mod: { aero: 4, chassis: -1, wear: 0.05 }, trait: '접지력 강화' },
+  { id: 'a1', slot: 'aero', name: '표준 윙', rar: 0, mod: { aero: 4 }, trait: '기본 에어로' },
+  { id: 'a2', slot: 'aero', name: '로우 드래그', rar: 1, mod: { aero: -2, power: 6 }, trait: '직선 +, 코너 -' },
+  { id: 'a3', slot: 'aero', name: '하이 다운포스', rar: 1, mod: { aero: 9, power: -3 }, trait: '코너 +, 직선 -' },
+  { id: 'a4', slot: 'aero', name: '그라운드 이펙트', rar: 3, mod: { aero: 14, power: -2 }, trait: '전설 · 코너의 지배자' },
+  { id: 'a5', slot: 'aero', name: '카나드 세트', rar: 2, mod: { aero: 7, chassis: -1 }, trait: '앞머리 고정' },
+  { id: 'c1', slot: 'chassis', name: '표준 프레임', rar: 0, mod: { chassis: 4 }, trait: '기본 섀시' },
+  { id: 'c2', slot: 'chassis', name: '경량 튜브', rar: 1, mod: { chassis: -1, aero: 3, power: 2 }, trait: '가볍다' },
+  { id: 'c3', slot: 'chassis', name: '강화 서스펜션', rar: 1, mod: { chassis: 8 }, trait: '노면 충격을 견딘다' },
+  { id: 'c4', slot: 'chassis', name: '피트 크루 훈련', rar: 2, mod: { chassis: 3, pit: -1.8 }, trait: '피트 1.8초 단축' },
+  { id: 'c5', slot: 'chassis', name: '브레이크 냉각', rar: 2, mod: { chassis: 5, aero: 2 }, trait: '제동 안정' },
+  { id: 'c6', slot: 'chassis', name: '흑철 프레임', rar: 3, mod: { chassis: 14, reliab: 0.3 }, trait: '전설 · 부서지지 않는다' }
+];
+
+const TRACKS = [
+  { id: 'bay', name: '코발트 베이', bg: 'bg_bay', len: 3300, wear: 0.95, overtake: 1.15, corner: 1.0,
+    rain: 20, unlock: 0, blurb: '긴 바닥 직선이 있는 해안 서킷. 엔진이 이긴다.',
+    pts: [[80,600],[700,600],[850,570],[910,480],[880,390],[760,350],[600,330],[470,270],[380,180],[240,170],[120,250],[80,400]],
+    rad: [55,50,170,60,50,220,260,70,45,55,60,70] },
+  { id: 'canyon', name: '붉은 협곡', bg: 'bg_canyon', len: 3150, wear: 1.05, overtake: 1.0, corner: 1.0,
+    rain: 10, unlock: 0, blurb: '각진 코너가 이어지는 사암 협곡. 제동과 견인이 답이다.',
+    pts: [[90,600],[660,620],[730,560],[730,450],[580,440],[540,300],[590,190],[520,110],[400,140],[390,300],[310,380],[170,350],[95,440],[85,530]],
+    rad: [40,50,40,40,35,50,60,60,60,45,60,70,80,60] },
+  { id: 'city', name: '성벽의 도시', bg: 'bg_city', len: 2600, wear: 1.15, overtake: 0.55, corner: 1.0,
+    rain: 25, unlock: 0, blurb: '돌담 사이 90도 코너 열두 개. 좁아서 추월이 거의 없다.',
+    pts: [[120,620],[420,620],[420,430],[300,430],[300,300],[470,300],[470,470],[620,470],[620,270],[760,270],[760,470],[880,470],[880,600],[700,640],[300,640]],
+    rad: [26,26,26,26,26,26,26,26,26,26,26,26,26,26,26] },
+  { id: 'dunes', name: '모래 언덕', bg: 'bg_dunes', len: 3900, wear: 1.30, overtake: 0.9, corner: 1.0,
+    rain: 5, unlock: 0, blurb: '모래가 타이어를 갈아먹는 다섯 개의 헤어핀.',
+    pts: [[500,105],[597,247],[785,281],[657,403],[676,566],[500,500],[324,566],[343,403],[215,281],[403,247]],
+    rad: [80,34,90,34,90,34,90,34,90,34] },
+  { id: 'harbor', name: '야간 항구', bg: 'bg_harbor', len: 2900, wear: 1.0, overtake: 0.85, corner: 1.0,
+    rain: 35, unlock: 0, blurb: '부두를 감싸는 야간 서킷. 시케인에서 순위가 뒤집힌다.',
+    pts: [[80,600],[560,600],[560,470],[700,470],[700,600],[900,600],[900,300],[80,300]],
+    rad: [45,35,35,35,35,45,50,50] },
+  { id: 'snow', name: '설원 고개', bg: 'bg_snow', len: 3600, wear: 0.90, overtake: 1.1, corner: 0.86,
+    rain: 55, unlock: 0, blurb: '눈이 자주 내리는 고속 고개. 노면이 미끄럽다.',
+    pts: [[120,520],[300,620],[600,610],[800,480],[890,330],[820,205],[620,170],[400,205],[230,300],[130,400]],
+    rad: [220,240,260,240,220,260,240,260,240,220] },
+  { id: 'lake', name: '호수의 고리', bg: 'bg_lake', len: 4300, wear: 1.0, overtake: 1.0, corner: 1.0,
+    rain: 30, unlock: 0, blurb: '가장 긴 랩. 피트 한 번의 손실이 크다.',
+    pts: [[120,610],[880,600],[815,300],[500,150],[180,215]],
+    rad: [70,110,130,150,120] },
+  { id: 'mine', name: '폐광 트랙', bg: 'bg_mine', len: 2700, wear: 1.25, overtake: 0.7, corner: 1.0,
+    rain: 15, unlock: 0, blurb: '버려진 채석장의 좁은 사각 코너. 차가 상한다.',
+    pts: [[120,560],[360,560],[360,420],[470,420],[470,300],[340,300],[340,180],[600,180],[600,300],[700,300],[700,180],[860,180],[880,320],[860,460],[740,520],[560,470],[400,540],[240,600]],
+    rad: [26,24,24,24,24,24,26,26,26,24,26,26,60,50,26,30,40,40] },
+  { id: 'airstrip', name: '활주로', bg: 'bg_airstrip', len: 4100, wear: 0.80, overtake: 1.2, corner: 1.0,
+    rain: 10, unlock: 250, blurb: '두 개의 긴 활주로 직선. 슬립스트림 싸움이 벌어진다.',
+    pts: [[90,600],[830,600],[900,540],[830,470],[770,530],[700,470],[180,470],[110,400],[180,330],[760,330],[830,270],[890,210],[160,200],[90,270]],
+    rad: [30,40,40,40,40,40,40,40,40,40,40,40,40,40] },
+  { id: 'ridge', name: '끝없는 능선', bg: 'bg_ridge', len: 4600, wear: 1.10, overtake: 0.95, corner: 0.95,
+    rain: 30, unlock: 400, blurb: '끝나지 않는 능선길. 체력과 인내의 서킷.',
+    pts: [[80,600],[280,560],[380,620],[500,540],[620,620],[760,540],[900,600],[960,470],[880,370],[720,420],[600,320],[480,400],[360,300],[220,380],[100,420]],
+    rad: [60,50,50,45,50,50,60,90,60,50,50,50,50,60,70] }
+];
+
+const WEATHER = {
+  clear: { id: 'clear', name: '맑음', icon: 'sun' },
+  cloud: { id: 'cloud', name: '흐림', icon: 'cloud' },
+  shower: { id: 'shower', name: '소나기', icon: 'rain' },
+  storm: { id: 'storm', name: '폭우', icon: 'storm' }
+};
+
+const SETUP_DEF = {
+  engine: ['save', 'normal', 'attack'],     // 연비 / 표준 / 푸시
+  tyre: ['S', 'M', 'H'],
+  aero: ['low', 'mid', 'high'],             // 직선 / 균형 / 다운포스
+  fuel: ['light', 'mid', 'full'],           // 연료량
+  pit: ['one', 'two', 'zero']               // 1정지 / 2정지 / 무피트
+};
+const SETUP_LABEL = {
+  engine: { save: ['연비', '느리지만 연료를 아낀다'], normal: ['표준', '무난한 출력'], attack: ['푸시', '빠르지만 연료·타이어를 먹는다'] },
+  tyre: { S: ['소프트', '빠르지만 빨리 닳는다'], M: ['미디엄', '표준'], H: ['하드', '느리지만 오래 간다'] },
+  aero: { low: ['직선형', '최고속도 +, 코너 -'], mid: ['균형', '무난'], high: ['다운포스', '코너 +, 직선 -'] },
+  fuel: { light: ['가볍게', '빠르지만 연료가 모자랄 수 있다'], mid: ['표준', '무난'], full: ['가득', '무겁지만 안전하다'] },
+  pit: { one: ['1정지', '피트 한 번'], two: ['2정지', '두 번 · 새 타이어를 두 번'], zero: ['무피트', '피트 없이 끝까지'] }
+};
+
+const POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
+const PRIZE = [12000, 8000, 6000, 4500, 3500, 2800, 2200, 1700, 1300, 1000];
+const SEASON_RACES = 8;
+const CUT = [0, 8, 17, 27, 38, 50, 62, 76];
+
+const ACHS = [
+  { id: 'first', name: '첫 그리드', desc: '레이스를 한 번 치른다' },
+  { id: 'win', name: '포디움 정상', desc: '레이스에서 우승한다' },
+  { id: 'podium3', name: '시상대', desc: '포디움 3회' },
+  { id: 'season', name: '시즌 완주', desc: '시즌 8레이스를 모두 달린다' },
+  { id: 'cut', name: '계약 유지', desc: '시즌 컷을 통과한다' },
+  { id: 'champ', name: '챔피언', desc: '시즌 1위로 끝낸다' },
+  { id: 'rainwin', name: '비의 지배자', desc: '젖은 레이스에서 우승한다' },
+  { id: 'drywin', name: '마른 트랙의 왕', desc: '타이어 교체 없이 우승한다' },
+  { id: 'comeback', name: '역전', desc: '6위 이하에서 출발해 우승한다' },
+  { id: 'tracks6', name: '여행자', desc: '서로 다른 트랙 6곳에서 달린다' },
+  { id: 'alltrack', name: '전국 일주', desc: '트랙 10곳을 모두 달린다' },
+  { id: 'troph500', name: '트로피 수집가', desc: '트로피 500개를 모은다' },
+  { id: 's2', name: '무한 시즌', desc: '두 번째 시즌에 들어간다' },
+  { id: 'nodnf', name: '철인', desc: '한 시즌을 리타이어 없이 끝낸다' },
+  { id: 'part10', name: '튜너', desc: '부품 10종을 모아 본다' },
+  { id: 'overtake20', name: '추월 본능', desc: '한 레이스에서 20번 추월한다' }
+];
+
+const RADIO = {
+  green: ['그린 플래그! 가세요.', '레이스 시작. 타이어 온도 올립니다.'],
+  overtake: ['좋아요, {p}위로 올라섰습니다!', '{n}을(를) 제쳤습니다. {p}위.', '깔끔한 추월! {p}위입니다.'],
+  passed: ['{n}에게 자리를 내줬습니다. {p}위.', '밀렸습니다. {p}위로 내려갑니다.'],
+  tyre: ['타이어가 떨어집니다. 피트 타이밍입니다.', '그립이 사라지고 있어요.'],
+  rain: ['빗방울이 떨어집니다! 젖은 타이어가 필요합니다.', '비가 옵니다. 지금 들어갈까요?'],
+  dry: ['트랙이 마르고 있습니다.'],
+  sc: ['세이프티카 나왔습니다. 지금 피트가 이득입니다.', '세이프티카. 간격이 붙습니다.'],
+  pit: ['박스 박스. 피트에 들어갑니다.', '타이어 교체 완료. 나갑니다.'],
+  fuel: ['연료가 부족합니다. 리미트 모드.'],
+  contact: ['접촉! 차가 상했습니다.', '부딪혔습니다. 조심하세요.'],
+  last: ['마지막 랩입니다. 전부 걸어야 합니다.'],
+  fail: ['리타이어입니다... 차를 세웁니다.'],
+  lead: ['선두입니다! 이대로 갑시다.']
+};
