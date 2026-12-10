@@ -102,10 +102,22 @@ function buildTrack(def) {
     const dx = x[b] - x[a], dy = y[b] - y[a], l = Math.hypot(dx, dy) || 1;
     hx[i] = dx / l; hy[i] = dy / l;
   }
+  // how much of the lap is full throttle — drives the setup screen's
+  // straight/corner read-out and the aero choice
+  const ft = new Float32Array(n);
+  for (let i = 0; i < n; i++) ft[i] = Math.min(vbase[i], 62);
+  for (let pass = 0; pass < 2; pass++) for (let i = n - 1; i >= 0; i--) {
+    const nx = ft[(i + 1) % n];
+    const allow = Math.sqrt(nx * nx + 2 * GEO.BRAKE * ds);
+    if (allow < ft[i]) ft[i] = allow;
+  }
+  let straightLen = 0;
+  for (let i = 0; i < n; i++) if (ft[i] > 0.9 * 62) straightLen += ds;
   const T = {
     def, n, ds, x, y, k, vbase, hx, hy, len: def.len,
     minx, maxx, miny, maxy,
-    bboxW: maxx - minx, bboxH: maxy - miny
+    bboxW: maxx - minx, bboxH: maxy - miny,
+    straightFrac: straightLen / Math.max(1, n * ds)
   };
   TCACHE[def.id] = T;
   return T;

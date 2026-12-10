@@ -207,16 +207,19 @@ function drawRace(cv, R, tNow, dpr) {
 
   // cars behind first, player last
   const sorted = R.cars.slice().sort((a, b) => (a.isPlayer ? 1 : 0) - (b.isPlayer ? 1 : 0));
+  const badges = [];
   for (const c of sorted) {
     if (c.dnf) continue;
     const i = idxOf(T, c.s);
     const dir = T.hx[i] >= 0 ? 1 : -1;
     const nx = -T.hy[i], ny = T.hx[i];
-    const off = c.lane * rw * 0.85;
+    // draw-only jersey offset so cars in the same lane stay visually apart
+    const stagger = ((c.num % 3) - 1) * rw * 0.20;
+    const off = c.lane * rw * 0.78 + stagger;
     const X = p.px(T.x[i]) + nx * off;
     const Y = p.py(T.y[i]) + ny * off;
-    const img = c.isPlayer ? c.carImg : c.carImg;
-    const sprite = tinted(img, c.isPlayer ? PAL.red : PAL.ink, 120, 60);
+    const col = c.isPlayer ? PAL.red : c.col;
+    const sprite = tinted(c.carImg, col, 120, 60);
     const ch = carW * 0.5;
     // shadow
     g.save();
@@ -227,16 +230,22 @@ function drawRace(cv, R, tNow, dpr) {
       g.save();
       g.translate(X, Y);
       g.scale(dir, 1);
-      if (!c.isPlayer) {
-        const halo = tinted(img, 'rgba(248,241,222,0.85)', 120, 60);
-        if (halo) {
-          const o = 1.1;
-          g.drawImage(halo, -carW / 2 - o, -ch * 0.62 - o, carW + o * 2, ch * 1.24 + o * 2);
-        }
+      // every car gets a cream halo: in a pack the silhouettes still separate
+      const halo = tinted(c.carImg, 'rgba(248,241,222,0.92)', 120, 60);
+      if (halo) {
+        const o = c.isPlayer ? 1.5 : 1.25;
+        g.drawImage(halo, -carW / 2 - o, -ch * 0.62 - o, carW + o * 2, ch * 1.24 + o * 2);
       }
       g.drawImage(sprite, -carW / 2, -ch * 0.62, carW, ch * 1.24);
       g.restore();
     }
+    // team colour fin so a bunch is a set of colours, not a black mass
+    g.save();
+    g.fillStyle = col;
+    g.fillRect(X - 1.2, Y + ch * 0.30, 2.4, carW * 0.16);
+    g.restore();
+    const near = R.cars.some(o => o !== c && !o.dnf && Math.abs(progOf(R, o) - progOf(R, c)) < 30);
+    if (near || c.isPlayer) badges.push({ c, X, Y, carW, col, nx, ny, rw, near });
     if (c.isPlayer) {
       g.save();
       g.strokeStyle = PAL.ink; g.lineWidth = 1.4;
@@ -259,9 +268,35 @@ function drawRace(cv, R, tNow, dpr) {
       g.closePath(); g.fill();
       g.restore();
     } else if (c.pitT > 0) {
-      g.save(); g.globalAlpha = 0.8; g.fillStyle = PAL.gold;
+      g.save(); g.globalAlpha = 0.9; g.fillStyle = PAL.gold;
       g.fillRect(X - 2, Y - carW * 0.75, 4, 4); g.restore();
     }
+  }
+  // car numbers — only where cars are fighting, laid out so they never cover each other
+  const placed = [];
+  badges.sort((a, b) => (b.c.isPlayer ? 1 : 0) - (a.c.isPlayer ? 1 : 0));
+  for (const b of badges) {
+    const txt = String(b.c.num);
+    const side = (b.c.num % 2) ? 1 : -1;
+    const d = b.rw * 0.85;
+    let bx = b.X + b.nx * side * d;
+    let by = b.Y + b.ny * side * d + (b.c.num % 3) * 2.5 - 3;
+    bx = clamp(bx, 10, w - 10);
+    by = clamp(by, 12, h - 6);
+    if (placed.some(q => Math.abs(q[0] - bx) < 12 && Math.abs(q[1] - by) < 9)) continue;
+    placed.push([bx, by]);
+    const bw = txt.length > 1 ? 14 : 10;
+    g.save();
+    g.strokeStyle = 'rgba(27,23,18,0.45)'; g.lineWidth = 0.8;
+    g.beginPath(); g.moveTo(b.X, b.Y); g.lineTo(bx, by); g.stroke();
+    g.fillStyle = b.c.isPlayer ? PAL.red : PAL.cream;
+    g.fillRect(bx - bw / 2, by - 6, bw, 10);
+    g.strokeStyle = PAL.ink; g.lineWidth = 0.9;
+    g.strokeRect(bx - bw / 2, by - 6, bw, 10);
+    g.fillStyle = b.c.isPlayer ? PAL.cream : PAL.ink;
+    g.font = '700 7px PWNum, Oswald, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+    g.fillText(txt, bx, by + 2);
+    g.restore();
   }
 
   // lap banner / pass popup
@@ -443,4 +478,48 @@ function drawPosGraph(cv, hist, laps, dpr) {
     g.fillStyle = PAL.paper; g.beginPath(); g.arc(xFor(i), yFor(clamp(p, 1, 10)), 2.6, 0, 6.283); g.fill();
     g.strokeStyle = PAL.ink; g.lineWidth = 1; g.stroke();
   });
+}
+
+/* lap-by-lap position graph that fills the space under the timing tower */
+function drawLapGraph(cv, R, dpr) {
+  const w = Math.max(2, cv.clientWidth), h = Math.max(2, cv.clientHeight);
+  if (w < 40 || h < 24) return;
+  const bw = Math.round(w * dpr), bh = Math.round(h * dpr);
+  if (cv.width !== bw || cv.height !== bh) { cv.width = bw; cv.height = bh; }
+  const g = cv.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  g.fillStyle = 'rgba(27,23,18,0.05)'; g.fillRect(0, 0, w, h);
+  const padL = 16, padR = 8, padT = 11, padB = 5;
+  const iw = Math.max(10, w - padL - padR), ih = Math.max(8, h - padT - padB);
+  const me = R.player;
+  const hist = me.posHist.slice(0, R.laps);
+  hist.push(me.pos);
+  const n = Math.max(2, R.laps);
+  const xFor = (i) => padL + (i / (n - 1)) * iw;
+  const yFor = (p) => padT + ((clamp(p, 1, 10) - 1) / 9) * ih;
+  g.fillStyle = 'rgba(29,95,119,0.10)'; g.fillRect(padL, padT - 2, iw, ih / 9 + 2);
+  g.strokeStyle = 'rgba(27,23,18,0.16)'; g.lineWidth = 0.6;
+  g.beginPath(); g.moveTo(padL, yFor(3)); g.lineTo(w - padR, yFor(3)); g.stroke();
+  const ahead = findAhead(R, me, 6000);
+  if (ahead && ahead.posHist.length) {
+    g.strokeStyle = 'rgba(27,23,18,0.30)'; g.lineWidth = 1;
+    g.beginPath();
+    const ah = ahead.posHist.slice(0, R.laps).concat([ahead.pos]);
+    ah.forEach((p, i) => { const X = xFor(i), Y = yFor(p); i ? g.lineTo(X, Y) : g.moveTo(X, Y); });
+    g.stroke();
+  }
+  g.strokeStyle = PAL.red; g.lineWidth = 2; g.lineJoin = 'round';
+  g.beginPath();
+  hist.forEach((p, i) => { const X = xFor(i), Y = yFor(p); i ? g.lineTo(X, Y) : g.moveTo(X, Y); });
+  g.stroke();
+  hist.forEach((p, i) => {
+    g.fillStyle = PAL.paper; g.beginPath(); g.arc(xFor(i), yFor(p), 2.1, 0, 6.283); g.fill();
+    g.strokeStyle = PAL.ink; g.lineWidth = 0.8; g.stroke();
+  });
+  g.fillStyle = 'rgba(27,23,18,0.55)'; g.font = '700 7px PWNum, Oswald, sans-serif'; g.textAlign = 'left';
+  g.fillText('P1', 1, padT + 3);
+  g.fillText('P10', 1, padT + ih + 2);
+  g.textAlign = 'right'; g.fillStyle = PAL.red2; g.font = '700 8px PWNum, Oswald, sans-serif';
+  g.fillText('랩별 순위', w - padR, padT + 1);
 }

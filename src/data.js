@@ -9,12 +9,28 @@ const PAL = {
 };
 
 const TIRE = {
-  S: { id: 'S', name: '소프트', short: 'S', dry: 1.055, damp: 0.80, wet: 0.62, wear: 1.55, color: '#cf3a2b' },
-  M: { id: 'M', name: '미디엄', short: 'M', dry: 1.000, damp: 0.78, wet: 0.61, wear: 1.00, color: '#d99a2b' },
-  H: { id: 'H', name: '하드', short: 'H', dry: 0.958, damp: 0.755, wet: 0.60, wear: 0.70, color: '#f2ead8' },
-  I: { id: 'I', name: '인터', short: 'I', dry: 0.860, damp: 1.005, wet: 0.95, wear: 0.95, color: '#4a8f3a' },
-  W: { id: 'W', name: '풀웻', short: 'W', dry: 0.800, damp: 0.950, wet: 1.045, wear: 0.85, color: '#1d5f77' }
+  S: { id: 'S', name: '소프트', short: 'S', dry: 1.055, damp: 0.76, wet: 0.52, wear: 1.55, color: '#cf3a2b', slick: 1 },
+  M: { id: 'M', name: '미디엄', short: 'M', dry: 1.000, damp: 0.735, wet: 0.50, wear: 1.00, color: '#d99a2b', slick: 1 },
+  H: { id: 'H', name: '하드', short: 'H', dry: 0.958, damp: 0.715, wet: 0.49, wear: 0.70, color: '#f2ead8', slick: 1 },
+  I: { id: 'I', name: '인터', short: 'I', dry: 0.845, damp: 1.010, wet: 0.955, wear: 0.95, color: '#4a8f3a', slick: 0 },
+  W: { id: 'W', name: '풀웻', short: 'W', dry: 0.770, damp: 0.955, wet: 1.050, wear: 0.85, color: '#1d5f77', slick: 0 }
 };
+
+/* wet-surface stages used by the HUD, radar and the tyre model */
+const WSTAGE = [
+  { id: 'dry', name: '건조', col: '#d8c9a6' },
+  { id: 'drying', name: '마름', col: '#c9b98f' },
+  { id: 'damp', name: '습함', col: '#5c7f8d' },
+  { id: 'wet', name: '젖음', col: '#1d5f77' },
+  { id: 'flood', name: '폭우', col: '#14465a' }
+];
+function wetStage(w) {
+  if (w >= 0.52) return 4;
+  if (w >= 0.24) return 3;
+  if (w >= 0.09) return 2;
+  if (w >= 0.02) return 1;
+  return 0;
+}
 
 /* chassis: base stats 0..100 */
 const CHASSIS = [
@@ -35,29 +51,29 @@ const CHASSIS = [
 /* drivers: pace, wet, smooth, brave, cons */
 const DRIVERS = [
   { id: 'han', name: '한도윤', img: 'dr_veteran', age: 44, pace: 68, wet: 72, smooth: 76, brave: 58, cons: 82,
-    trait: '노련하다 · 실수가 적다', unlock: 0 },
+    trait: '노련하다 · 실수가 적다', unlock: 0, fee: 3000 },
   { id: 'lia', name: '리아 페레스', img: 'dr_prodigy', age: 21, pace: 76, wet: 58, smooth: 52, brave: 74, cons: 48,
-    trait: '빠르지만 들쭉날쭉', unlock: 0 },
+    trait: '빠르지만 들쭉날쭉', unlock: 0, fee: 5200 },
   { id: 'marco', name: '마르코 비안키', img: 'dr_rainmaster', age: 33, pace: 66, wet: 92, smooth: 64, brave: 62, cons: 70,
-    trait: '비에서 강하다', unlock: 0 },
+    trait: '비에서 강하다', unlock: 0, fee: 4800 },
   { id: 'emil', name: '에밀 뒤부아', img: 'dr_smooth', age: 36, pace: 64, wet: 62, smooth: 92, brave: 44, cons: 78,
-    trait: '타이어를 아낀다', unlock: 0 },
+    trait: '타이어를 아낀다', unlock: 0, fee: 4200 },
   { id: 'kang', name: '강태오', img: 'dr_aggressive', age: 27, pace: 72, wet: 54, smooth: 44, brave: 92, cons: 52,
-    trait: '추월에 미쳐 있다', unlock: 0 },
+    trait: '추월에 미쳐 있다', unlock: 0, fee: 5600 },
   { id: 'hart', name: '알렉산더 폰 하르트', img: 'dr_aristocrat', age: 39, pace: 62, wet: 66, smooth: 70, brave: 46, cons: 84,
-    trait: '흔들리지 않는다', unlock: 0 },
+    trait: '흔들리지 않는다', unlock: 0, fee: 3600 },
   { id: 'park', name: '박세운', img: 'dr_mechanic', age: 31, pace: 60, wet: 60, smooth: 66, brave: 56, cons: 74,
-    trait: '기계를 이해한다 · 고장 -', unlock: 0 },
+    trait: '기계를 이해한다 · 고장 -', unlock: 0, fee: 2600 },
   { id: 'raoul', name: '라울 멘데스', img: 'dr_champion', age: 34, pace: 84, wet: 70, smooth: 62, brave: 78, cons: 66,
-    trait: '챔피언 · 모든 것이 빠르다', unlock: 260 },
+    trait: '챔피언 · 모든 것이 빠르다', unlock: 260, fee: 13500 },
   { id: 'yuna', name: '서유나', img: 'dr_woman', age: 29, pace: 74, wet: 68, smooth: 60, brave: 70, cons: 72,
-    trait: '차갑게 계산한다', unlock: 220 },
+    trait: '차갑게 계산한다', unlock: 220, fee: 10800 },
   { id: 'ddol', name: '뚱보 보리스', img: 'dr_bigsmile', age: 41, pace: 58, wet: 50, smooth: 58, brave: 64, cons: 60,
-    trait: '무거운 몸으로 버틴다', unlock: 0 },
+    trait: '무거운 몸으로 버틴다', unlock: 0, fee: 1800 },
   { id: 'min', name: '민재우', img: 'dr_nervous', age: 19, pace: 70, wet: 56, smooth: 54, brave: 60, cons: 40,
-    trait: '재능은 있지만 긴장한다', unlock: 0 },
+    trait: '재능은 있지만 긴장한다', unlock: 0, fee: 4600 },
   { id: 'scar', name: '카이 뮐러', img: 'dr_scar', age: 42, pace: 66, wet: 74, smooth: 68, brave: 66, cons: 76,
-    trait: '오래 살아남은 자', unlock: 0 }
+    trait: '오래 살아남은 자', unlock: 0, fee: 4000 }
 ];
 
 /* rivals: team, driver-id, base car */
@@ -164,10 +180,56 @@ const SETUP_LABEL = {
   pit: { one: ['1정지', '피트 한 번'], two: ['2정지', '두 번 · 새 타이어를 두 번'], zero: ['무피트', '피트 없이 끝까지'] }
 };
 
+/* team colours used on the map so bunched cars stay apart */
+const CAR_COLORS = ['#1d5f77', '#b2791a', '#4a6b3a', '#463c2e', '#9e2a1e', '#14465a', '#6d5f4b', '#cf3a2b', '#d99a2b'];
+
+/* sponsor contracts: sign one for the next race, get paid up front, bonus if the goal is met */
+const SPONSORS = [
+  { id: 'penzan', name: '펜잔 오일', pay: 2200, goal: 'podium', bonus: 9000, pen: 0, line: '포디움(P3 이상)' },
+  { id: 'corsa', name: '코르사 타이어', pay: 1800, goal: 'points', bonus: 5200, pen: 0, line: '포인트권(P6 이상)' },
+  { id: 'veloce', name: '벨로체 모터', pay: 3600, goal: 'win', bonus: 14000, pen: 2500, line: '우승' },
+  { id: 'ferro', name: '페로 스틸', pay: 1500, goal: 'finish', bonus: 3200, pen: 0, line: '완주' },
+  { id: 'gulf', name: '걸프 드링크', pay: 900, goal: 'gain3', bonus: 6500, pen: 0, line: '그리드보다 3계단 상승' },
+  { id: 'nova', name: '아틀리에 노바', pay: 2600, goal: 'clean', bonus: 7000, pen: 1200, line: '손상 15 이하로 완주' },
+  { id: 'titan', name: '타이탄 공업', pay: 1200, goal: 'top8', bonus: 4000, pen: 0, line: 'P8 이상' }
+];
+const SPONSOR_GOAL = {
+  podium: 'P3 이상', points: 'P6 이상', win: '우승', finish: '완주', gain3: '3계단 상승', clean: '손상 15 이하', top8: 'P8 이상'
+};
+function sponsorMet(sp, pos, grid, dnf, dmg) {
+  if (!sp) return false;
+  switch (sp.goal) {
+    case 'podium': return !dnf && pos <= 3;
+    case 'points': return !dnf && pos <= 6;
+    case 'win': return !dnf && pos === 1;
+    case 'finish': return !dnf;
+    case 'gain3': return !dnf && (grid - pos) >= 3;
+    case 'clean': return !dnf && dmg <= 15;
+    case 'top8': return !dnf && pos <= 8;
+  }
+  return false;
+}
+
+/* fixed daily-grand-prix setup constraints */
+const GP_MODS = [
+  { id: 'tyreH', set: { tyre: 'H' }, label: '타이어 하드 고정' },
+  { id: 'tyreM', set: { tyre: 'M' }, label: '타이어 미디엄 고정' },
+  { id: 'oneStop', set: { pit: 'one' }, label: '1정지 고정' },
+  { id: 'zeroPit', set: { pit: 'zero' }, label: '무피트 고정' },
+  { id: 'lightFuel', set: { fuel: 'light' }, label: '연료 가볍게 고정' },
+  { id: 'saveMode', set: { engine: 'save' }, label: '엔진 연비 모드 고정' },
+  { id: 'pushMode', set: { engine: 'attack' }, label: '엔진 푸시 고정' }
+];
+
+/* damage model: contact adds it, damage retires the car only after warnings */
+const DMG = { warn: 18, danger: 30, terminal: 40, repair: 20, repairTime: 5.2, dnfFrom: 34 };
+
 const POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 const PRIZE = [12000, 8000, 6000, 4500, 3500, 2800, 2200, 1700, 1300, 1000];
 const SEASON_RACES = 8;
-const CUT = [0, 8, 17, 27, 38, 50, 62, 76];
+/* cumulative contract line after each race; early rounds are forgiving (miss = prize cut, not sacking) */
+const CUT = [0, 6, 13, 22, 32, 44, 55, 66];
+const CUT_GRACE = 3;
 
 const ACHS = [
   { id: 'first', name: '첫 그리드', desc: '레이스를 한 번 치른다' },
@@ -194,11 +256,19 @@ const RADIO = {
   passed: ['{n}에게 자리를 내줬습니다. {p}위.', '밀렸습니다. {p}위로 내려갑니다.'],
   tyre: ['타이어가 떨어집니다. 피트 타이밍입니다.', '그립이 사라지고 있어요.'],
   rain: ['빗방울이 떨어집니다! 젖은 타이어가 필요합니다.', '비가 옵니다. 지금 들어갈까요?'],
-  dry: ['트랙이 마르고 있습니다.'],
+  dry: ['비가 그쳤습니다. 노면이 마르고 있어요.', '트랙이 마르고 있습니다. 타이어를 바꿀 때입니다.'],
+  dryDone: ['노면이 거의 말랐습니다. 슬릭으로 갈아타세요.', '트랙 건조. 지금이 교체 타이밍입니다.'],
+  heading: ['이번 랩에 박스. 정비하고 나갑니다.', '피트 크루 준비. 타이어 교체합니다.'],
   sc: ['세이프티카 나왔습니다. 지금 피트가 이득입니다.', '세이프티카. 간격이 붙습니다.'],
+  scIn: ['세이프티카 인. 다시 달립니다.', '재출발! 간격이 없습니다 — 밀어붙이세요.'],
   pit: ['박스 박스. 피트에 들어갑니다.', '타이어 교체 완료. 나갑니다.'],
   fuel: ['연료가 부족합니다. 리미트 모드.'],
   contact: ['접촉! 차가 상했습니다.', '부딪혔습니다. 조심하세요.'],
+  dmgWarn: ['차가 상했습니다. 피트에서 정비할 수 있습니다.', '손상이 쌓이고 있습니다. 정비가 필요합니다.'],
+  dmgDanger: ['손상이 위험 수준입니다! 이대로면 리타이어합니다.', '더 가면 차가 버티지 못합니다. 정비하세요!'],
+  repair: ['정비 완료. 차가 살아났습니다.'],
+  spin: ['스핀! 트랙을 벗어났습니다.', '미끄러졌습니다. 차를 되찾았습니다.'],
+  mist: ['아껴야 합니다. 이 타이어로는 오래 못 갑니다.'],
   last: ['마지막 랩입니다. 전부 걸어야 합니다.'],
   fail: ['리타이어입니다... 차를 세웁니다.'],
   lead: ['선두입니다! 이대로 갑시다.']

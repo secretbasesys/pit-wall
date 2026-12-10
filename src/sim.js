@@ -23,6 +23,41 @@ function tireGrip(comp, wet) {
   const a = (wet - 0.5) / 0.5;
   return t.damp * (1 - a) + t.wet * a;
 }
+/* full grip factor of a compound on a surface, driver wet skill included.
+   wet tyres overheat when the track dries, slicks lose more than the linear
+   interpolation when it is properly wet. */
+function gripOf(comp, wet, wetSkill) {
+  const t = TIRE[comp];
+  let g = tireGrip(comp, wet);
+  if (!t.slick && wet < 0.16) g *= 1 - 0.13 * (0.16 - wet) / 0.16;
+  if (t.slick && wet > 0.5) g *= 1 - 0.07 * (wet - 0.5) / 0.5;
+  if (wet > 0.12) g *= 0.97 + 0.06 * clamp(((wetSkill || 0.6) - 0.5) / 0.45, 0, 1);
+  return g;
+}
+function wearOf(comp, wet) {
+  const t = TIRE[comp];
+  let w = t.wear;
+  if (!t.slick && wet < 0.16) w *= 1 + 1.5 * (0.16 - wet) / 0.16;
+  if (t.slick && wet > 0.32) w *= 1 + 0.55 * (wet - 0.32) / 0.68;
+  return w;
+}
+/* wet state expected n laps from now — used by the radar and the forecast */
+function forecastWet(W, fromLap, lapT, n) {
+  let wet = W.wet, raining = W.raining, out = [];
+  const step = lapT;
+  for (let i = 1; i <= n; i++) {
+    const lap = fromLap + i;
+    if (!raining && W.rainStart != null && W.rainEnd != null && lap >= W.rainStart && lap < W.rainEnd) raining = true;
+    if (raining) {
+      wet += (W.target - wet) * Math.min(1, step / (lapT * 0.85));
+      if (W.rainEnd != null && lap >= W.rainEnd) raining = false;
+    } else {
+      wet = Math.max(0, wet - wet * Math.min(1, step / (lapT * 1.15)));
+    }
+    out.push({ lap, wet, raining });
+  }
+  return out;
+}
 
 function carSpec(chassis, parts, driver) {
   let power = chassis.power, aero = chassis.aero, chas = chassis.chassis;
@@ -60,15 +95,16 @@ function createRace(cfg) {
       tyre: { comp: 'M', wear: 0 }, wear: 0, fuel: 1, dmg: 0,
       mode: 'normal', modeT: 0, pitCount: 0, pitT: 0, pitRequest: false,
       press: 0, passT: 0, passTarget: null, dnf: null, finished: false, finishTime: 0,
-      laps: [], lastLapT: 0, lapStart: 0, prevPos: 0, prog: 0, slot: 0
+      laps: [], lastLapT: 0, lapStart: 0, prevPos: 0, prog: 0, slot: 0,
+      repairs: 0, warn: 0, spinT: 0
     }, o));
   }
 
   // player
   const pEntry = cfg.playerEntry;
   push({
-    id: 'P', isPlayer: true, name: pEntry.driver.name, team: pEntry.teamName,
-    img: pEntry.driver.img, carImg: pEntry.chassis.img, spec: playerSpec,
+    id: 'P', isPlayer: true, name: pEntry.driver.name, team: pEntry.teamName, num: 1,
+    img: pEntry.driver.img, carImg: pEntry.chassis.img, spec: playerSpec, col: PAL.red,
     tyre: { comp: cfg.setup.tyre, wear: 0 }, fuel: cfg.fuelLoad
   });
 
@@ -79,8 +115,8 @@ function createRace(cfg) {
     sp.vmax += r.bonus * 0.30;
     sp.mu += r.bonus * 0.006;
     push({
-      id: 'R' + i, isPlayer: false, name: r.driver.name, team: r.team.name,
-      img: r.driver.img, carImg: r.chassis.img, spec: sp,
+      id: 'R' + i, isPlayer: false, name: r.driver.name, team: r.team.name, num: 2 + i,
+      img: r.driver.img, carImg: r.chassis.img, spec: sp, col: CAR_COLORS[i % CAR_COLORS.length],
       tyre: { comp: r.startTyre, wear: 0 }, fuel: 1.0,
       rivalIdx: i
     });
@@ -93,17 +129,25 @@ function createRace(cfg) {
   // fuel weight baseline
   cars.forEach(c => { c.fuelMax = c.isPlayer ? cfg.fuelMax : 1; });
 
+  const wx = cfg.weather || { type: 'clear' };
   const state = {
     T, laps, cars, rng, t: 0, simT: 0, timeScale: cfg.timeScale,
     phase: 'grid', phaseT: 0, player: cars[0],
-    weather: { wet: cfg.wetStart || 0, type: cfg.weather.type, rainLap: cfg.weather.rainLap, target: cfg.weather.target, raining: false },
+    weather: {
+      wet: cfg.wetStart || 0, type: wx.type || 'clear', target: wx.target || 0,
+      rainStart: wx.rainStart != null ? wx.rainStart : null,
+      rainEnd: wx.rainEnd != null ? wx.rainEnd : null,
+      raining: false, stopped: false, drySaid: 0
+    },
     sc: { active: false, laps: 0, timer: 0 }, radio: [], events: [], order: cars.slice(),
     plan: cfg.plan || { laps: [], done: 0 },
     call: { push: 2, save: 2 }, pitLost: { P: 0 }, started: false,
     officeDone: false, overtakes: 0, contact: 0, maxPos: 0, minPos: 99,
-    round: cfg.round, finishOrder: [], highlight: null, lastLapAnnounced: 0
+    round: cfg.round, finishOrder: [], highlight: null, lastLapAnnounced: 0,
+    stats: { sc: 0, contact: 0, spins: 0, mistakes: 0, rain: 0, rivalDnf: 0, playerDnf: 0, scPits: 0, flips: 0 },
+    lapPar: cfg.lapPar || 40
   };
-  cars.forEach(c => { c.prevProg = c.prog; c.posHist = []; });
+  cars.forEach(c => { c.prevProg = c.prog; c.posHist = []; c.dmgHist = []; });
   // rival pit plans (shared with the pre-race prediction)
   cars.forEach((c, i) => {
     if (c.isPlayer) return;
@@ -126,8 +170,8 @@ function shuffle(a, rng) {
 }
 
 function carMu(c, wet) {
-  const g = tireGrip(c.tyre.comp, wet) * gripWear(c.wear) * (1 - c.dmg / 520);
-  return c.spec.mu * g * (c.tyre.comp === 'I' || c.tyre.comp === 'W' ? 1 : 1);
+  const g = gripOf(c.tyre.comp, wet, c.spec.wet) * gripWear(c.wear) * (1 - c.dmg / 520);
+  return c.spec.mu * g;
 }
 function carVmax(c, idx) {
   const fuelFrac = c.fuelMax > 0 ? clamp(c.fuel / c.fuelMax, 0, 1.2) : 0;
@@ -156,20 +200,48 @@ function stepRace(R, dt) {
     return;
   }
 
-  // weather
+  // ---------- weather: rain arrives, then the track dries in stages ----------
   const W = R.weather;
-  if (W.rainLap != null && !W.raining && R.player.lap >= W.rainLap) {
+  const lapT = Math.max(14, R.lapPar || 40);
+  const plap = R.player.lap;
+  if (W.rainStart != null && !W.raining && !W.stopped && plap >= W.rainStart) {
     W.raining = true;
-    R.radio.push({ lap: R.player.lap + 1, text: R.rng() < 0.5 ? RADIO.rain[0] : RADIO.rain[1] });
+    R.stats.rain = 1;
+    R.radio.push({ lap: plap + 1, text: R.rng() < 0.5 ? RADIO.rain[0] : RADIO.rain[1] });
     R.events.push({ t: R.t, type: 'rain' });
   }
-  if (W.raining) W.wet = Math.min(W.target, W.wet + dt * 0.010);
-  else if (W.type === 'cloud') W.wet = Math.max(W.wet, 0.12);
+  if (W.raining) {
+    W.wet = Math.min(W.target, W.wet + (W.target - W.wet) * Math.min(1, dt / (lapT * 0.85)));
+    if (W.rainEnd != null && plap >= W.rainEnd) {
+      W.raining = false; W.stopped = true;
+      R.radio.push({ lap: plap + 1, text: RADIO.dry[0] });
+      R.events.push({ t: R.t, type: 'drying' });
+    }
+  } else if (W.wet > 0.002) {
+    W.wet = Math.max(0, W.wet - W.wet * Math.min(1, dt / (lapT * 1.15)));
+    if (W.wet < 0.09 && !W.drySaid) {
+      W.drySaid = 1;
+      R.radio.push({ lap: plap + 1, text: RADIO.dryDone[0] });
+    }
+  }
 
   // safety car
   if (R.sc.active) {
     R.sc.timer -= dt;
-    if (R.sc.timer <= 0) { R.sc.active = false; R.radio.push({ lap: R.player.lap + 1, text: '세이프티카 인. 다시 달립니다.' }); }
+    if (R.sc.timer <= 0) {
+      R.sc.active = false;
+      if (R.sc.order) {
+        const after = R.order.map(c => c.id);
+        let swaps = 0;
+        for (let i = 0; i < R.sc.order.length; i++) for (let j = i + 1; j < R.sc.order.length; j++) {
+          if (after.indexOf(R.sc.order[i]) > after.indexOf(R.sc.order[j])) swaps++;
+        }
+        R.stats.flips += swaps;
+      }
+      R.radio.push({ lap: R.player.lap + 1, text: RADIO.scIn[0] });
+      R.events.push({ t: R.t, type: 'scin' });
+      R.banner = { text: 'GREEN', t0: (typeof performance !== 'undefined' ? performance.now() : 0), dur: 900 };
+    }
   }
 
   // per car physics
@@ -177,22 +249,33 @@ function stepRace(R, dt) {
     if (c.dnf || c.finished) continue;
     if (c.pitT > 0) {
       c.pitT -= dt;
+      c.pitAcc = (c.pitAcc || 0) + dt;
       c.v = 0;
       if (c.pitT <= 0) {
         c.tyre.comp = c.nextComp || c.tyre.comp;
         c.tyre.wear = 0; c.wear = 0;
+        if (c.dmg > 0) { c.dmg = Math.max(0, c.dmg - DMG.repair); c.repairs++; }
         c.s += 30; // pit exit
+        if (c.isPlayer) R.radio.push({ lap: c.lap + 1, text: c.repairs ? RADIO.repair[0] : RADIO.pit[1] });
       }
       continue;
     }
     const mu = carMu(c, W.wet) * (T.def.corner || 1);
     let vmax = carVmax(c, 0);
-    if (R.sc.active) vmax = Math.min(vmax, 42);
     if (c.modeT > 0) { c.modeT -= dt; if (c.modeT <= 0) c.mode = 'normal'; }
 
     // drafting
     const ahead = findAhead(R, c, 45);
     if (ahead && !ahead.dnf) vmax *= 1.028;
+
+    // safety car: the leader crawls, the rest close up until they are on its gearbox
+    if (R.sc.active) {
+      const gapA = ahead ? progOf(R, ahead) - progOf(R, c) : 999;
+      let cap = 24;
+      if (gapA > 14) cap = 43;
+      else if (gapA < 7) cap = 19;
+      vmax = Math.min(vmax, cap);
+    }
 
     // lookahead braking
     const look = 150;
@@ -227,27 +310,76 @@ function stepRace(R, dt) {
 
     // wear + fuel
     const lapFrac = (c.v * dt) / T.len;
-    c.wear += lapFrac * c.spec.wearRate * T.def.wear * TIRE[c.tyre.comp].wear *
+    c.wear += lapFrac * c.spec.wearRate * T.def.wear * wearOf(c.tyre.comp, W.wet) *
       (c.mode === 'attack' ? 1.45 : c.mode === 'save' ? 0.68 : 1) * (1 + W.wet * 0.15);
     c.tyre.wear = c.wear;
     if (!c.isPlayer) c.fuel -= lapFrac * (1 / Math.max(3, R.laps)) * 1.02;
     else c.fuel -= lapFrac * (1 / Math.max(3, R.laps)) * (c.mode === 'attack' ? 1.16 : c.mode === 'save' ? 0.9 : 1);
 
+    // wet-track mistakes: slicks + pushing = spin (visible, survivable, damages the car)
+    const slick = TIRE[c.tyre.comp].slick;
+    if (!R.sc.active && c.spinT <= 0 && W.wet > 0.28 && slick) {
+      const risk = 0.0032 * (W.wet - 0.28) / 0.72 * (c.mode === 'attack' ? 1.8 : c.mode === 'save' ? 0.5 : 1)
+        * (0.6 + c.spec.brave * 0.8) * (1.25 - c.spec.cons * 0.5);
+      if (R.rng() < risk * dt) {
+        c.spinT = 2.2;
+        c.v *= 0.35;
+        c.dmg += 4 + R.rng() * 7;
+        c.laneT = R.rng() < 0.5 ? -1 : 1;
+        R.stats.spins++;
+        R.events.push({ t: R.t, type: 'spin', car: c.name });
+        if (c.isPlayer) {
+          R.radio.push({ lap: c.lap + 1, text: RADIO.spin[0] });
+          AUD.play('crash');
+        }
+      }
+    }
+    if (c.spinT > 0) c.spinT -= dt;
+
+    // driver mistakes: worn tyres, pushing, or slicks on a damp surface
+    if (!R.sc.active && c.spinT <= 0 && c.lap > 0) {
+      const worn = c.wear > 0.58;
+      const push = c.mode === 'attack' || c.press > 0.9;
+      const damp = W.wet > 0.2 && slick;
+      if (worn || push || damp) {
+        let risk = 0;
+        if (worn) risk += (c.wear - 0.58) * 0.0105;
+        if (push) risk += 0.0011;
+        if (damp) risk += 0.0012;
+        risk *= 1.25 - c.spec.cons * 0.55;
+        if (R.rng() < risk * dt) {
+          c.spinT = 1.6;
+          c.v *= 0.55;
+          c.dmg += 5 + R.rng() * 10;
+          R.stats.mistakes = (R.stats.mistakes || 0) + 1;
+          R.events.push({ t: R.t, type: 'mistake', car: c.name });
+          if (c.isPlayer) { R.radio.push({ lap: c.lap + 1, text: RADIO.spin[1] }); AUD.play('crash'); }
+        }
+      }
+    }
+
     // lap crossing
     if (c.s >= T.len) {
       c.s -= T.len;
       c.lap++;
-      const lapT = R.t - c.lapStart;
+      const lapT2 = R.t - c.lapStart;
       c.lapStart = R.t;
-      c.laps.push({ t: lapT, wear: c.wear, comp: c.tyre.comp, wet: W.wet, mode: c.mode, dmg: c.dmg, fuel: c.fuel, lap: c.lap, v: c.v });
+      c.laps.push({ t: lapT2, wear: c.wear, comp: c.tyre.comp, wet: W.wet, mode: c.mode, dmg: c.dmg, fuel: c.fuel, lap: c.lap, v: c.v, pit: c.pitAcc || 0 });
+      c.pitAcc = 0;
       c.posHist.push(c.pos || 1);
+      c.dmgHist.push(c.dmg);
       // planned pit stop
       if (c.isPlayer) {
         if (R.plan.done < R.plan.laps.length && c.lap === R.plan.laps[R.plan.done]) {
           c.pitRequest = true; R.plan.done++;
         }
-      } else if (c.plan && c.planDone < c.plan.length && c.lap === c.plan[c.planDone]) {
+      } else if (c.plan && c.planDone < c.plan.length && c.lap === c.plan[c.planDone] && !weatherWantsPit(R, c)) {
         c.pitRequest = true; c.planDone++;
+      }
+      // rivals react to the weather on their own (they are not glued to the plan)
+      if (!c.isPlayer && weatherWantsPit(R, c)) {
+        const p = 0.42 + c.spec.cons * 0.4;
+        if (R.rng() < p) { c.pitRequest = true; c.weatherPit = true; }
       }
       if (c.isPlayer && c.lap === R.laps - 1 && R.lastLapAnnounced < 1) {
         R.lastLapAnnounced = 1; R.radio.push({ lap: c.lap + 1, text: RADIO.last[0] });
@@ -256,13 +388,28 @@ function stepRace(R, dt) {
         R.radio.push({ lap: c.lap + 1, text: RADIO.tyre[0] });
       }
       if (c.isPlayer && c.fuel <= 0.02 && c.fuel > -0.1) R.radio.push({ lap: c.lap + 1, text: RADIO.fuel[0] });
-      // reliability
-      if (R.rng() < c.spec.dnf * 0.062) {
-        c.dnf = { lap: c.lap, reason: '기계' };
-        if (c.isPlayer) R.radio.push({ lap: c.lap, text: RADIO.fail[0] });
+      if (c.isPlayer && c.dmg >= DMG.warn && c.warn === 0) {
+        c.warn = 1; R.radio.push({ lap: c.lap + 1, text: RADIO.dmgWarn[0] });
+      }
+      if (c.isPlayer && c.dmg >= DMG.danger && c.warn === 1) {
+        c.warn = 2; R.radio.push({ lap: c.lap + 1, text: RADIO.dmgDanger[0] });
+      }
+      if (c.isPlayer && c.dmg < DMG.warn) c.warn = 0;
+
+      // reliability + accumulated damage
+      let failed = false;
+      if (R.rng() < c.spec.dnf * 0.055) failed = true;
+      if (!failed && c.dmg > DMG.dnfFrom) {
+        const p = clamp((c.dmg - DMG.dnfFrom) / 44, 0, 0.55) * 0.26;
+        if (R.rng() < p) failed = true;
+      }
+      if (failed) {
+        c.dnf = { lap: c.lap, reason: c.dmg > DMG.dnfFrom ? '손상' : '기계' };
+        if (c.isPlayer) { R.radio.push({ lap: c.lap, text: RADIO.fail[0] }); R.stats.playerDnf = 1; }
         else {
+          R.stats.rivalDnf++;
           R.events.push({ t: R.t, type: 'dnf', car: c.name });
-          if (!R.sc.active && R.rng() < 0.65) deploySC(R, 'dnf');
+          if (!R.sc.active && R.rng() < 0.45) deploySC(R, 'dnf');
         }
         continue;
       }
@@ -278,9 +425,11 @@ function stepRace(R, dt) {
     if (c.pitRequest) {
       c.pitRequest = false;
       c.pitCount++;
-      c.pitT = c.spec.pitTime * (R.sc.active ? 0.55 : 1);
+      const repair = c.dmg > 15 ? DMG.repairTime : 0;
+      c.pitT = c.spec.pitTime * (R.sc.active ? 0.55 : 1) + repair;
       c.nextComp = chooseNextTyre(R, c);
       R.events.push({ t: R.t, type: 'pit', car: c.name });
+      if (R.sc.active) R.stats.scPits++;
       if (c.isPlayer) {
         R.pitLost.P += c.pitT;
         R.radio.push({ lap: c.lap + 1, text: RADIO.pit[0] });
@@ -297,16 +446,17 @@ function stepRace(R, dt) {
       const b = R.cars[j];
       if (b.dnf || b.finished || b.pitT > 0) continue;
       const gap = Math.abs(progOf(R, a) - progOf(R, b));
-      if (gap < 4.2 && Math.abs(a.lane - b.lane) < 0.35 && Math.abs(a.v - b.v) > 3.5) {
+      if (gap < 4.6 && Math.abs(a.lane - b.lane) < 0.5 && Math.abs(a.v - b.v) > 3.5) {
         const risky = (0.5 + a.spec.brave * 0.5) * (0.5 + b.spec.brave * 0.5);
-        if (R.rng() < 0.10 * risky) {
-          const dmg = 6 + R.rng() * 16;
+        if (R.rng() < 0.16 * risky) {
+          const dmg = 6 + R.rng() * 13;
           a.dmg += dmg; b.dmg += dmg * 0.6;
           a.v *= 0.86; b.v *= 0.9;
           a.laneT = a.lane > 0 ? 1.6 : -1.6;
-          R.contact++;
-          if (a.isPlayer || b.isPlayer) R.radio.push({ lap: R.player.lap + 1, text: RADIO.contact[0] });
+          R.contact++; R.stats.contact++;
+          if (a.isPlayer || b.isPlayer) { R.radio.push({ lap: R.player.lap + 1, text: RADIO.contact[0] }); AUD.play('crash'); }
           R.events.push({ t: R.t, type: 'contact' });
+          if (!R.sc.active && (a.dmg > DMG.terminal || b.dmg > DMG.terminal) && R.rng() < 0.22) deploySC(R, 'crash');
         }
       }
     }
@@ -329,13 +479,23 @@ function stepRace(R, dt) {
   if (R.phase === 'done' && !R.officeDone) { R.officeDone = true; finishRace(R); }
 }
 
+/* does this car want a different compound right now? */
+function weatherWantsPit(R, c) {
+  const wet = R.weather.wet;
+  const t = TIRE[c.tyre.comp];
+  if (t.slick && wet > 0.34 && c.lap < R.laps - 1) return true;
+  if (!t.slick && wet < 0.11 && c.lap < R.laps - 1) return true;
+  return false;
+}
+
 function chooseNextTyre(R, c) {
   const wet = R.weather.wet;
   if (wet > 0.55) return 'W';
-  if (wet > 0.25) return 'I';
+  if (wet > 0.22) return 'I';
   if (c.isPlayer) {
     const cur = c.tyre.comp;
-    return cur === 'S' ? 'M' : cur === 'M' ? 'S' : 'M';
+    if (cur === 'S' || cur === 'M' || cur === 'H') return cur === 'S' ? 'M' : cur === 'M' ? 'S' : 'M';
+    return 'M';
   }
   return c.planComp || 'M';
 }
@@ -372,6 +532,7 @@ function resolvePass(R, c) {
       const p = posOf(R, c);
       R.radio.push({ lap: c.lap + 1, text: fmt(RADIO.overtake[Math.floor(R.rng() * 3)], { p, n: tgt.name }) });
       R.highlight = { t: R.t, type: 'pass', other: tgt.name, to: p };
+      if (R.sc.active || (R.sc.justEnded || 0) > 0) R.stats.flips++;
     } else if (tgt.isPlayer) {
       const p = posOf(R, tgt);
       R.radio.push({ lap: tgt.lap + 1, text: fmt(RADIO.passed[0], { p, n: c.name }) });
@@ -392,9 +553,13 @@ function startPass(R, c, ahead) {
 
 function deploySC(R, why) {
   if (R.sc.active) return;
-  R.sc.active = true; R.sc.timer = 14 + R.rng() * 8;
+  R.sc.active = true; R.sc.timer = 18 + R.rng() * 9;
+  R.sc.order = R.order.map(c => c.id);
+  R.stats.sc++;
   R.radio.push({ lap: R.player.lap + 1, text: RADIO.sc[0] });
   R.events.push({ t: R.t, type: 'sc' });
+  R.banner = { text: 'SAFETY CAR', t0: (typeof performance !== 'undefined' ? performance.now() : 0), dur: 1500 };
+  AUD.play('radio');
 }
 
 function updateOrder(R) {
@@ -429,13 +594,15 @@ function finishRace(R) {
   // ensure the field gets classified
   updateOrder(R);
   const p = R.player;
-  const finishing = R.order.filter(c => c.finished).length;
   R.result = {
     pos: p.pos, dnf: p.dnf, time: p.finished ? p.finishTime : null,
+    dmg: Math.round(p.dmg), pits: p.pitCount, comp: p.tyre.comp,
+    weather: { type: R.weather.type, wet: R.weather.wet, rain: R.stats.rain },
+    stats: R.stats,
     order: R.order.map(c => ({
       id: c.id, name: c.name, team: c.team, pos: c.pos, dnf: !!c.dnf,
       time: c.finished ? c.finishTime : null, pits: c.pitCount, img: c.img,
-      comp: c.tyre.comp, laps: c.laps.length, isPlayer: c.isPlayer
+      comp: c.tyre.comp, laps: c.laps.length, isPlayer: c.isPlayer, dmg: Math.round(c.dmg)
     })),
     overtakes: R.overtakes, laps: R.laps
   };
