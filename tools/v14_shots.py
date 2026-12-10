@@ -46,8 +46,8 @@ JS_SEASON = r"""
     }
     const passed = !isCutFailed() && run.points >= CUT[SEASON_RACES - 1];
     UI.screenEnd(passed);
-    if (season < 3) continue;
-    var lastRun = run;
+    if (season < 3) { if (passed) lastGood = run; continue; }
+    var lastRun = run, lastPassed = passed;
   }
   const run = lastRun;
   const sum = seasonSummary();
@@ -56,7 +56,7 @@ JS_SEASON = r"""
   const pods = run.history.filter(h => !h.dnf && h.pos <= 3).length;
   const pts = Object.entries(run.standings).map(([k, v]) => ({ k, v })).sort((a, b) => b.v - a.v);
   const meIdx = pts.findIndex(x => x.k === '__player') + 1;
-  return { log, sum: { pos: sum.pos, n: sum.order.length, order: sum.order }, rec,
+  return { log, passed: lastPassed, sum: { pos: sum.pos, n: sum.order.length, order: sum.order }, rec,
            hall: (APP.meta.hall || []).length,
            check: { wins, pods, meIdx, tableSize: Object.keys(run.standings).length, points: run.points } };
 }
@@ -91,7 +91,7 @@ with sync_playwright() as p:
     open_game(pg)
     pg.wait_for_timeout(300)
     data = pg.evaluate(JS_SEASON)
-    pg.evaluate("() => UI.screenEnd(true)")
+    pg.evaluate("(p) => UI.screenEnd(p)", data["passed"])
     pg.wait_for_timeout(500)
     read = pg.evaluate(JS_READ)
     pg.evaluate("() => { const s = document.querySelector('.scroller'); if (s) s.scrollTop = 0; }")
@@ -122,7 +122,7 @@ chk_("summary pos == independent rank", data["sum"]["pos"] == chk["meIdx"], (dat
 chk_("pos <= 10", data["sum"]["pos"] <= 10, data["sum"]["pos"])
 chk_("wins match history", rec["wins"] == chk["wins"], (rec["wins"], chk["wins"]))
 chk_("podiums match history", rec["pods"] == chk["pods"], (rec["pods"], chk["pods"]))
-chk_("end shows pos / 10", ("%d위 / 10" % data["sum"]["pos"]) in read["pos"], read["pos"])
+chk_("end headline matches the record", ("%d위 / 10" % data["sum"]["pos"]) in read["pos"], read["pos"])
 chk_("end lists 10 rows", len(read["rows"]) == 10, len(read["rows"]))
 chk_("player row highlighted", bool(read["meRow"]), read["meRow"])
 chk_("no horizontal overflow", read["overflow"]["sw"] <= read["overflow"]["iw"] + 1, read["overflow"])
