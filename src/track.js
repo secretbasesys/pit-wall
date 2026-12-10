@@ -60,6 +60,17 @@ function resample(poly, step) {
 
 const TCACHE = {};
 
+/* how long the pit lane is, and so where a car rejoins after a stop. The
+   sim and the drawing read the same numbers, so the car never jumps between
+   the lane and the road. */
+function pitLaneSpec(T) {
+  /* a short lead-in before the line and a proper exit run after it, so the
+     lane always sits along the main straight rather than looping a corner */
+  const entry = Math.min(28, Math.max(12, T.len * 0.006));
+  const exit = Math.min(250, Math.max(150, T.len * 0.055));
+  return { entry, exit, total: entry + exit };
+}
+
 function buildTrack(def) {
   if (TCACHE[def.id]) return TCACHE[def.id];
   const poly = fillet(def.pts, def.rad);

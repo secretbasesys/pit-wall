@@ -324,13 +324,33 @@ h2.sec small { font-family: var(--fb); font-size: 10px; font-weight: 500; color:
 .rInfo .fuelBar { height: 3px; background: rgba(27,23,18,.16); margin-top: 3px; position: relative; }
 .rInfo .fuelBar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--teal); }
 .tower li {
-  display: grid; grid-template-columns: 18px 1fr 22px 40px; align-items: center;
+  position: relative;
+  display: grid; grid-template-columns: 15px 15px minmax(0, 1fr) 13px 14px 38px; column-gap: 3px;
+  align-items: center;
   padding: 1.5px 8px; font-size: 10.5px; line-height: 1.28; border-bottom: 1px solid rgba(27,23,18,.07);
+  overflow: hidden;
 }
+.tower li > span { position: relative; z-index: 1; }
+.tower .gb { position: absolute; left: 0; bottom: 1px; height: 2.5px; background: rgba(29,95,119,.34); z-index: 0; }
+.tower li.me .gb { background: rgba(207,58,43,.40); }
+.tower .td { font-family: var(--fn); font-size: 8px; text-align: center; letter-spacing: -.02em; color: transparent; }
+.tower .td.up { color: var(--teal); }
+.tower .td.dn { color: var(--red2); }
+.tower .tc {
+  font-family: var(--fn); font-size: 8px; line-height: 12px; text-align: center;
+  height: 12px; border: 1px solid rgba(27,23,18,.55); letter-spacing: 0;
+}
+.tower .ti { font-size: 9px; text-align: center; line-height: 1; }
+.towerLeg {
+  display: flex; gap: 6px; padding: 2px 8px 1px; font-size: 8px; line-height: 1.2;
+  color: var(--ink3); border-bottom: 1px solid rgba(27,23,18,.14); background: rgba(255,255,255,.20);
+}
+.towerLeg span { white-space: nowrap; }
 .tower li.me { background: rgba(207,58,43,.13); font-weight: 700; }
 .tower li.out { opacity: .45; text-decoration: line-through; }
 .tower .tp { font-family: var(--fn); font-size: 11px; color: var(--ink2); }
 .tower .tn { font-family: var(--fh); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tower .tt { font-family: var(--fn); font-size: 9.5px; text-align: center; color: var(--teal); }
 .tower .tt { font-family: var(--fn); font-size: 9.5px; text-align: center; color: var(--teal); }
 .tower .tg { font-family: var(--fn); font-size: 9.5px; text-align: right; color: var(--ink3); }
 
@@ -351,6 +371,7 @@ h2.sec small { font-family: var(--fb); font-size: 10px; font-weight: 500; color:
 .pauseOv {
   position: absolute; inset: 0; background: rgba(27,23,18,.62); display: none;
   align-items: center; justify-content: center; padding: 20px;
+  z-index: 40;
 }
 .pauseOv.on { display: flex; }
 .poCard { background: var(--paper); border: 3px solid var(--ink); padding: 16px; width: 100%; max-width: 280px; display: flex; flex-direction: column; gap: 8px; }
@@ -612,7 +633,7 @@ h2.sec small { font-family: var(--fb); font-size: 10px; font-weight: 500; color:
   .sLabel { flex: 0 0 34px; font-size: 10.5px; }
   .opt b { font-size: 10.5px; }
   .opt i { font-size: 7.4px; }
-  .tower li { font-size: 9.8px; padding: 1px 6px; }
+  .tower li { font-size: 9.8px; padding: 1px 6px; grid-template-columns: 13px 14px minmax(0, 1fr) 12px 13px 34px; column-gap: 2px; }
   .focus { height: 62px; }
   .call b { font-size: 11.5px; }
 }
@@ -622,6 +643,7 @@ h2.sec small { font-family: var(--fb); font-size: 10px; font-weight: 500; color:
   .rInfo { display: none; }
   .rNotes div { line-height: 1.35; }
   .tower li { padding: 0.5px 8px; font-size: 9.8px; }
+  .towerLeg { display: none; }
   .call { padding: 4px 2px; }
   .call b { font-size: 12px; }
   .radio { min-height: 24px; font-size: 10.5px; }
@@ -657,6 +679,7 @@ h2.sec small { font-family: var(--fb); font-size: 10px; font-weight: 500; color:
   }
   .focus { display: block; height: 44px; }
   .tower { max-height: none; flex: 0 0 auto; justify-content: flex-start; }
+  .towerLeg { display: none; }
   .tower li { font-size: 9.5px; padding: 0px 6px; }
   .lapArea { display: none; }
   .wxRow { padding: 1px 6px 2px; }

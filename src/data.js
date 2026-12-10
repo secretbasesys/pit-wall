@@ -283,5 +283,9 @@ const RADIO = {
   choke: ['뒤에서 압박이 들어옵니다 — 라인을 지키세요.', '압박 속에서 브레이크가 늦었습니다!'],
   last: ['마지막 랩입니다. 전부 걸어야 합니다.'],
   fail: ['리타이어입니다... 차를 세웁니다.'],
-  lead: ['선두입니다! 이대로 갑시다.']
+  lead: ['선두입니다! 이대로 갑시다.'],
+  /* rivals' moves, said out loud when they matter to the player */
+  aiUnder: ['{n} 언더컷 피트인! 대응하려면 피트 인'],
+  aiCover: ['{n} 대응 피트 — 커버하러 들어갑니다'],
+  aiSc: ['{n} 세이프티카에 피트인']
 };

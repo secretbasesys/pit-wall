@@ -495,6 +495,7 @@ const UI = {
             <div class="wxNow"><b id="rWx2">건조</b><span id="rbTop"></span></div>
             <div class="radar" id="rbCells"></div>
           </div>
+          <div class="towerLeg"><span>🔥푸시</span><span>💨드래프트</span><span>🛡방어</span><span>🔧피트</span><span>⚠️손상</span></div>
           <ol class="tower" id="tower"></ol>
           <div class="lapArea"><canvas id="lapCv"></canvas></div>
           <div class="rNotes">
@@ -1075,25 +1076,38 @@ const RACEUI = {
     }
     // tower
     const now = performance.now();
-    const ordKey = R.order.map(c => c.id + ':' + c.pos + (c.pitT > 0 ? 'p' : '') + Math.round(c.dmg / 20)).join(',');
+    const ordKey = R.order.map(c => c.id + ':' + c.pos + (c.pitT > 0 ? 'p' : '') + Math.round(c.dmg / 20) +
+      (c.intent || '') + (c.draftOn ? 'd' : '') + ((R.t - (c.posDT == null ? -99 : c.posDT) < 6) ? 'm' + (c.posD || 0) : '')).join(',');
     if (now - this.lastTower > 120 || ordKey !== this.lastOrder) {
       this.lastTower = now; this.lastOrder = ordKey;
       const tw = document.getElementById('tower');
       if (tw) {
         const lead = R.order[0];
-        tw.innerHTML = R.order.map(c => {
+        const leadP = progOf(R, lead);
+        const refV = Math.max(22, lead.v || 40);
+        const gaps = R.order.map(c => c.dnf ? 999 : (leadP - progOf(R, c)) / refV);
+        const maxGap = Math.max(0.8, Math.max.apply(null, gaps.filter((g, i) => !R.order[i].dnf)));
+        tw.innerHTML = R.order.map((c, oi) => {
           let gap = '';
           if (c === lead) gap = 'LEAD';
           else if (c.dnf) gap = 'OUT';
-          else {
-            const d = (progOf(R, lead) - progOf(R, c)) / Math.max(18, c.v || 40);
-            gap = '+' + d.toFixed(1);
-          }
+          else gap = '+' + ((leadP - progOf(R, c)) / refV).toFixed(1);
           const dm = c.dmg >= DMG.danger ? ' dgr' : c.dmg >= DMG.warn ? ' wn' : '';
+          const bd = intentBadge(c);
+          /* a place gained or lost in the last few seconds, on the race clock */
+          const fresh = c.posDT != null && (R.t - c.posDT) < 6 && c.posD;
+          const dTxt = fresh ? (c.posD > 0 ? '▲' + c.posD : '▼' + (-c.posD)) : '';
+          const dCls = fresh ? (c.posD > 0 ? ' up' : ' dn') : '';
+          const tyre = TIRE[c.tyre.comp] || TIRE.M;
+          const tyreInk = c.tyre.comp === 'H' ? '#1b1712' : '#fff8ec';
+          const bar = c.dnf ? 0 : clamp(1 - (gaps[oi] || 0) / maxGap, 0, 1) * 100;
           return `<li class="${c.isPlayer ? 'me' : ''} ${c.dnf ? 'out' : ''}${dm}">
+            <i class="gb" style="width:${bar.toFixed(0)}%"></i>
             <span class="tp">${c.pos}</span>
+            <span class="td${dCls}">${dTxt}</span>
             <span class="tn"><i class="tnm" style="background:${c.isPlayer ? PAL.red : c.col}"></i>${esc(c.name)}</span>
-            <span class="tt">${c.pitT > 0 ? 'PIT' : TIRE[c.tyre.comp].short}</span>
+            <span class="tc" style="background:${tyre.color};color:${tyreInk}">${c.pitT > 0 ? '·' : tyre.short}</span>
+            <span class="ti" title="${bd.t}">${bd.ic}</span>
             <span class="tg">${gap}</span>
           </li>`;
         }).join('');
@@ -1242,4 +1256,17 @@ function nDmgText(p) {
   if (p.dmg >= DMG.danger) return '위험';
   if (p.dmg >= DMG.warn) return '주의';
   return '';
+}
+
+/* what a car is doing, as one badge for the running order */
+function intentBadge(c) {
+  if (c.dnf) return { ic: '', t: '' };
+  if (c.pitT > 0) return { ic: '🔧', t: '피트' };
+  if (c.dmg >= DMG.warn) return { ic: '⚠️', t: '손상' };
+  if (c.draftOn) return { ic: '💨', t: '드래프트' };
+  if (c.intent === 'push') return { ic: '🔥', t: '푸시' };
+  if (c.intent === 'defend') return { ic: '🛡', t: '방어' };
+  if (c.intent === 'save') return { ic: '🌱', t: '아낌' };
+  if (c.intent === 'sc') return { ic: '🟡', t: '세이프티카' };
+  return { ic: '', t: '' };
 }

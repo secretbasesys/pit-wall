@@ -458,8 +458,10 @@ function strategyHint(R) {
   const p = R.player;
   if (!p || p.dnf || p.finished || p.pitT > 0) return null;
   const lapsLeft = R.laps - p.lap;
-  if (R.sc.active && p.lap < R.laps - 1)
-    return { k: 'sc', tag: 'SC 피트', text: `세이프티카 — 피트 손실 60% (${Math.round(p.spec.pitTime)}초→${Math.round(p.spec.pitTime * SC_PIT_MUL)}초). 지금 들어가면 대열 뒤에서 재출발` };
+  if (R.sc.active && p.lap < R.laps - 1) {
+    const base = p.spec.pitTime + (R.laneComp || 0);
+    return { k: 'sc', tag: 'SC 피트', text: `세이프티카 — 피트 손실 60% (${Math.round(base)}초→${Math.round(base * SC_PIT_MUL)}초). 지금 들어가면 대열 뒤에서 재출발` };
+  }
   const ahead = findAhead(R, p, 400);
   if (ahead && !ahead.dnf && ahead.pitT <= 0) {
     const gapS = (progOf(R, ahead) - progOf(R, p)) / Math.max(20, p.v || 40);
@@ -887,7 +889,7 @@ function loop(ts) {
   if (dt > 0.1) dt = 0.1;
   const R = APP.race;
   if (!R) return;
-  if (APP.screen === 'race' && !APP.paused && R.phase !== 'done') {
+  if (APP.screen === 'race' && !APP.paused && !APP.freeze && R.phase !== 'done') {
     const STEP = 0.05;
     APP.acc += dt * R.timeScale * APP.speedMul;
     let guard = 0;

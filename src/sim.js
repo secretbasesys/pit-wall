@@ -75,8 +75,11 @@ function carSpec(chassis, parts, driver) {
   const wearRate = 0.217 * (1 + (60 - chas) * 0.005) * (1 - (dr.smooth - 60) * 0.0035) + wearAdd * 0.10;
   const pitTime = clamp(13.0 + pitAdd, 9, 22);
   const dnf = clamp((0.055 - (chas - 50) * 0.0009) * reliabMul - (dr.id === 'park' ? 0.012 : 0), 0.006, 0.10);
+  /* who this driver is, in one word: it decides how the AI car behaves on
+     track (a dive, a wet-track push, nursing a set of tyres, holding a line) */
+  const style = dr.brave >= 78 ? 'attack' : dr.wet >= 82 ? 'rain' : dr.smooth >= 82 ? 'tyre' : dr.cons >= 78 ? 'steady' : 'normal';
   return {
-    power, aero, chas, vmax, mu, wearRate, pitTime, dnf, fuelMod: fuelAdd,
+    power, aero, chas, vmax, mu, wearRate, pitTime, dnf, fuelMod: fuelAdd, style,
     wet: dr.wet / 100 + wetAdd, brave: dr.brave / 100, cons: dr.cons / 100, smooth: dr.smooth / 100
   };
 }
@@ -97,6 +100,9 @@ function createRace(cfg) {
       press: 0, passT: 0, passTarget: null, dnf: null, finished: false, finishTime: 0,
       laps: [], lastLapT: 0, lapStart: 0, prevPos: 0, prog: 0, slot: 0,
       repairs: 0, warn: 0, spinT: 0, mistT: 0,
+      brake: 0, draftOn: false, boosting: false, ecoOn: false, vPrev: 0,
+      intent: 'normal', posD: 0, posDT: -999,
+      pitU: 0, pitProg: 0, pitBoxU: 0.80, pitDur: 0, stuck: 0,
       acc: { traf: 0, sc: 0, draft: 0, mist: 0, pit: 0, ideal: 0 }
     }, o));
   }
@@ -147,6 +153,7 @@ function createRace(cfg) {
     call: { push: cfg.callPush != null ? cfg.callPush : 2, save: cfg.callSave != null ? cfg.callSave : 2 }, pitLost: { P: 0 }, started: false,
     officeDone: false, overtakes: 0, contact: 0, maxPos: 0, minPos: 99, refuel: !!cfg.refuel,
     round: cfg.round, finishOrder: [], highlight: null, lastLapAnnounced: 0,
+    parts: [], pops: [], aiLog: [], playerPit: { lap: null }, lastAiCall: -99,
     stats: { sc: 0, contact: 0, spins: 0, mistakes: 0, rain: 0, rivalDnf: 0, playerDnf: 0, scPits: 0, flips: 0 },
     lapPar: cfg.lapPar || 40
   };
@@ -209,9 +216,92 @@ function carVmax(c, idx) {
   let v = c.spec.vmax * (1 - FUEL_K * clamp(c.fuel, 0, 1.30)) * (1 - c.dmg / 700);
   if (c.mode === 'attack') v *= 1.016;
   if (c.mode === 'save') v *= 0.982;
+  /* an AI car that has decided to attack really is quicker — and pays for it
+     in tyres (see the wear line in stepRace) */
+  if (c.aiPush) v *= 1.009;
+  if (c.aiSave) v *= 0.986;
   if (c.lean) v *= LEAN_VMAX;
   if (c.fuel <= 0) v *= 0.72;
   return v;
+}
+
+/* ---------- what an AI car is doing, and why ----------
+   every rival carries one visible intention at a time: it attacks when it is
+   stuck behind somebody, holds the racing line when it is defending a place,
+   nurses a worn set, or dives in for an undercut. The intention is not just a
+   label: it changes top speed, tyre wear and how hard the car behind can pass. */
+function updateIntent(R, c, dt) {
+  if (c.dnf || c.finished) { c.intent = 'out'; return; }
+  if (c.pitT > 0) { c.intent = 'pit'; c.aiPush = 0; c.aiSave = 0; c.aiDefend = 0; return; }
+  c.lapsToPit = c.plan && c.planDone < c.plan.length ? Math.max(0, c.plan[c.planDone] - c.lap) : 99;
+  if (c.isPlayer) {
+    c.intent = c.mode === 'attack' ? 'push' : c.mode === 'save' ? 'save' : c.draftOn ? 'draft' : 'normal';
+    c.aiPush = 0; c.aiSave = 0; c.aiDefend = 0;
+    return;
+  }
+  const ahead = findAhead(R, c, 30);
+  const behind = findBehind(R, c, 16);
+  const gapA = ahead ? progOf(R, ahead) - progOf(R, c) : 999;
+  const gapB = behind ? progOf(R, c) - progOf(R, behind) : 999;
+  let it = 'normal';
+  if (R.sc.active) it = 'sc';
+  else if (behind && gapB < 13 && c.pos <= 4) it = 'defend';
+  else if (c.spec.style === 'attack' && gapA < 16) it = 'push';
+  else if (R.weather.wet > 0.28 && c.spec.style === 'rain' && gapA < 32) it = 'push';
+  else if (c.spec.style === 'tyre' && c.wear > 0.62 && c.lapsToPit > 2) it = 'save';
+  else if (gapA < 19 && c.v > 20) it = 'draft';
+  c.intent = it;
+  c.aiPush = it === 'push' ? 1 : 0;
+  c.aiSave = it === 'save' ? 1 : 0;
+  c.aiDefend = it === 'defend' ? 1 : 0;
+  /* holding a line is not the same as sitting in the middle of the road:
+     a defender keeps its lane, so the pack does not pile into one strip */
+  if (it === 'defend' && Math.abs(c.lane) > 0.55) c.laneT = Math.sign(c.lane) * 0.55;
+  /* how long it has been bottled up behind the car in front — the undercut
+     trigger reads this */
+  if (gapA < 20 && c.v > 25 && c.press > 0.25) c.stuck = (c.stuck || 0) + dt;
+  else c.stuck = Math.max(0, (c.stuck || 0) - dt * 2);
+}
+
+/* a rival's call is logged always; it reaches the radio only when it is close
+   to mattering for the player (and never twice within eight seconds) */
+function aiCall(R, type, c) {
+  if (!R.aiLog) R.aiLog = [];
+  R.aiLog.push({ type, name: c.name, lap: c.lap, pos: c.pos, t: R.t });
+  if (R.aiLog.length > 60) R.aiLog.shift();
+  const near = type === 'cover' || Math.abs((c.pos || 9) - (R.player.pos || 1)) <= 3;
+  if (!near) return;
+  if (R.t - (R.lastAiCall || -99) < 8) return;
+  R.lastAiCall = R.t;
+  const tpl = type === 'undercut' ? RADIO.aiUnder[0] : type === 'cover' ? RADIO.aiCover[0] : RADIO.aiSc[0];
+  R.radio.push({ lap: R.player.lap + 1, text: fmt(tpl, { n: c.name }) });
+  AUD.play('radio');
+}
+
+/* smoke, sparks and rubber: aged on the race clock, no randomness (so a race
+   replays the same way) */
+function fxAdd(R, kind, c, n) {
+  if (!R.parts) R.parts = [];
+  for (let k = 0; k < n; k++) {
+    R.parts.push({
+      kind, s: c.s - (kind === 'skid' ? k * 1.2 : 0), lane: c.lane || 0,
+      off: (((c.num * 7 + k * 13) % 9) - 4) * 1.6,
+      t: R.t, life: kind === 'skid' ? 26 : kind === 'smoke' ? 3.0 : 0.8,
+      seed: (c.num * 11 + k * 17) % 97
+    });
+  }
+  while (R.parts.length > 170) R.parts.shift();
+}
+
+/* PASS! over the point of the move */
+function passPop(R, c, gain) {
+  if (!R.pops) R.pops = [];
+  R.pops.push({
+    s: c.s, off: (c.lane || 0) * 18, text: 'PASS!',
+    sub: gain > 0 ? '▲' + gain : '', t: R.t, life: 2.6,
+    col: c.isPlayer ? PAL.gold : PAL.cream
+  });
+  while (R.pops.length > 8) R.pops.shift();
 }
 
 /* the fastest a car may go right here once braking for the next 150 m is
@@ -298,17 +388,32 @@ function stepRace(R, dt) {
       c.pitT -= dt;
       c.pitAcc = (c.pitAcc || 0) + dt;
       c.v = 0;
+      c.brake = 0.85; c.boosting = false; c.ecoOn = false; c.draftOn = false;
+      c.intent = 'pit';
+      const frac = c.pitDur ? clamp(1 - c.pitT / c.pitDur, 0, 1) : 1;
+      c.pitProg = frac;
+      /* drive to the box, sit in it, pull out: the pit lane is where the car
+         is drawn, so the stop is a thing you watch rather than a freeze */
+      const boxU = c.pitBoxU || 0.82, u0 = c.pitU0 || 0.78;
+      const ease = (x) => 1 - Math.pow(1 - clamp(x, 0, 1), 2);
+      c.pitU = frac < 0.28 ? u0 + (boxU - u0) * ease(frac / 0.28)
+        : frac < 0.76 ? boxU
+          : boxU + (1 - boxU) * ease((frac - 0.76) / 0.24);
       if (c.pitT <= 0) {
         c.tyre.comp = c.nextComp || c.tyre.comp;
         c.tyre.wear = 0; c.wear = 0;
         if (c.isPlayer && R.refuel) { c.fuel = c.fuelMax; c.lean = false; if (R.radio) R.radio.push({ lap: c.lap + 1, text: RADIO.refuel[0] }); }
         if (c.dmg > 0) { c.dmg = Math.max(0, c.dmg - DMG.repair); c.repairs++; }
-        c.s += 26; // pit exit: rejoins down the lane, not on the pit box
+        c.s += (c.pitExitM || 26); // pit exit: rejoins down the lane, not on the pitch box
         c.recovPit = 3.0; c.ghostT = 2.6; c.outLapT = 2;
+        c.pitU = 1; c.pitProg = 0;
         if (c.isPlayer) R.radio.push({ lap: c.lap + 1, text: c.repairs ? RADIO.repair[0] : RADIO.pit[1] });
       }
       continue;
     }
+    updateIntent(R, c, dt);
+    c.boosting = !R.sc.active && c.v >= 0 && ((c.isPlayer && c.mode === 'attack') || (!c.isPlayer && c.aiPush));
+    c.ecoOn = c.mode === 'save' || (!c.isPlayer && c.aiSave);
     const mu = carMu(c, W.wet) * (T.def.corner || 1);
     const vmaxBase = carVmax(c, 0);
     if (c.modeT > 0) { c.modeT -= dt; if (c.modeT <= 0) c.mode = 'normal'; }
@@ -316,6 +421,10 @@ function stepRace(R, dt) {
     // drafting
     const ahead = findAhead(R, c, 45);
     const drafting = !!(ahead && !ahead.dnf);
+    /* the slipstream only paints between cars that are really tucked in —
+       18 m, the distance the draft is worth something at */
+    c.draftOn = !!(drafting && ahead && !ahead.dnf && ahead.pitT <= 0 && c.v > 12 && !R.sc.active &&
+      (progOf(R, ahead) - progOf(R, c)) < 19);
     const vmaxDraft = drafting ? vmaxBase * 1.028 : vmaxBase;
 
     // safety car: the leader crawls, the rest close up until they are on its gearbox
@@ -355,6 +464,10 @@ function stepRace(R, dt) {
     }
     if (c.v < vt) c.v = Math.min(vt, c.v + GEO.ACCEL * dt * (c.mode === 'attack' ? 1.06 : 1));
     else c.v = Math.max(vt, c.v - GEO.BRAKE * dt);
+    /* brake lights come on whenever the car is actually slowing down */
+    const dvNow = c.v - (c.vPrev || c.v);
+    c.brake = dvNow < -0.25 ? clamp(-dvNow * 0.95, 0.18, 1) : Math.max(0, (c.brake || 0) - dt * 2.6);
+    c.vPrev = c.v;
 
     const prevS = c.s;
     c.s += c.v * dt;
@@ -385,7 +498,8 @@ function stepRace(R, dt) {
     // wear + fuel
     const lapFrac = (c.v * dt) / T.len;
     c.wear += lapFrac * c.spec.wearRate * T.def.wear * wearOf(c.tyre.comp, W.wet) *
-      (c.mode === 'attack' ? 1.45 : c.mode === 'save' ? 0.68 : 1) * (1 + W.wet * 0.15);
+      (c.mode === 'attack' ? 1.45 : c.mode === 'save' ? 0.68 : 1) * (1 + W.wet * 0.15) *
+      (c.aiPush ? 1.12 : c.aiSave ? 0.78 : 1);
     c.tyre.wear = c.wear;
     /* lean out before the tank is empty: the pit wall reads the range the same
        way the HUD does, so a light load never dies silently on track */
@@ -421,6 +535,7 @@ function stepRace(R, dt) {
         c.laneT = R.rng() < 0.5 ? -1 : 1;
         R.stats.spins++;
         R.events.push({ t: R.t, type: 'spin', car: c.name });
+        fxAdd(R, 'skid', c, 2); fxAdd(R, 'smoke', c, 3);
         if (c.isPlayer) {
           R.radio.push({ lap: c.lap + 1, text: RADIO.spin[0] });
           AUD.play('crash');
@@ -429,6 +544,11 @@ function stepRace(R, dt) {
     }
     if (c.spinT > 0) c.spinT -= dt;
     if (c.mistT > 0) c.mistT -= dt;
+    /* rubber and smoke keep coming off the tyre while the car is out of shape */
+    if (c.spinT > 0 || c.mistT > 0) {
+      c.skidT = (c.skidT || 0) + dt;
+      if (c.skidT > 0.14) { c.skidT = 0; fxAdd(R, 'skid', c, 1); if (c.mistT > 0) fxAdd(R, 'smoke', c, 1); }
+    }
 
     // driver mistakes: worn tyres, pushing, slicks on a damp surface, and
     // pressure from the car right behind (choking)
@@ -456,6 +576,7 @@ function stepRace(R, dt) {
           const dd = chokeHit ? R.rng() * 2 : 4 + R.rng() * 8; c.dmg += dd; c.mkd=(c.mkd||0)+dd;
           R.stats.mistakes = (R.stats.mistakes || 0) + 1;
           R.events.push({ t: R.t, type: 'mistake', car: c.name });
+          fxAdd(R, 'skid', c, 1); if (!chokeHit) fxAdd(R, 'smoke', c, 2);
           if (c.isPlayer) {
             R.radio.push({ lap: c.lap + 1, text: choke > 0.4 ? RADIO.choke[0] : RADIO.spin[1] });
             AUD.play('crash');
@@ -487,13 +608,43 @@ function stepRace(R, dt) {
         if (R.plan.done < R.plan.laps.length && c.lap === R.plan.laps[R.plan.done]) {
           c.pitRequest = true; R.plan.done++;
         }
-      } else if (c.plan && c.planDone < c.plan.length && c.lap === c.plan[c.planDone] && !weatherWantsPit(R, c)) {
-        c.pitRequest = true; c.planDone++;
+      } else if (c.plan && c.planDone < c.plan.length) {
+        const due = c.plan[c.planDone] - c.lap;
+        /* rivals react to the weather on their own */
+        if (weatherWantsPit(R, c) && R.rng() < 0.42 + c.spec.cons * 0.4) {
+          c.pitRequest = true; c.weatherPit = true; c.planDone++;
+        }
+        /* a tyre whisperer stretches the stop by one lap when the rubber is
+           still there — that is the one-stop hold made real */
+        if (!c.pitRequest && due === 1 && c.spec.style === 'tyre' && c.wear < 0.62 &&
+          c.lap < R.laps - 3 && !c.holdDone) {
+          c.plan[c.planDone] += 1; c.holdDone = 1;
+        }
+        /* undercut: bottled up behind a car for a while, so stop early */
+        if (!c.pitRequest && due >= 1 && due <= 2 && c.stuck > 20 && c.wear > 0.34 &&
+          c.lap >= 2 && c.lap < R.laps - 3 && R.weather.wet < 0.25 && !c.underCut) {
+          c.pitRequest = true; c.planDone++; c.underCut = 1;
+          aiCall(R, 'undercut', c);
+        /* counter the player's undercut on the very next lap */
+        } else if (!c.pitRequest && R.playerPit.lap != null && c.lap === R.playerPit.lap + 1 &&
+          due >= 1 && due <= 3 && Math.abs(c.pos - R.player.pos) <= 2 && c.lap < R.laps - 2) {
+          c.pitRequest = true; c.planDone++; c.counter = 1;
+          aiCall(R, 'cover', c);
+        /* safety car: the cheap stop, so the field piles in */
+        } else if (!c.pitRequest && R.sc.active && c.pitCount < 2 && c.wear > 0.30 &&
+          c.lap < R.laps - 3 && R.rng() < 0.55) {
+          c.pitRequest = true; c.planDone++; c.scPit = 1;
+          aiCall(R, 'scpit', c);
+        /* or simply the lap this car planned all along */
+        } else if (!c.pitRequest && due <= 0 && !weatherWantsPit(R, c)) {
+          c.pitRequest = true; c.planDone++;
+        }
       }
-      // rivals react to the weather on their own (they are not glued to the plan)
-      if (!c.isPlayer && weatherWantsPit(R, c)) {
-        const p = 0.42 + c.spec.cons * 0.4;
-        if (R.rng() < p) { c.pitRequest = true; c.weatherPit = true; }
+      /* no stop left on the plan but the tyres are gone: come in anyway
+         rather than crawling to the flag on canvas */
+      if (!c.isPlayer && !c.pitRequest && c.planDone >= (c.plan ? c.plan.length : 0) &&
+        c.wear > 0.78 && c.lap < R.laps - 3 && c.pitCount < 3) {
+        c.pitRequest = true; c.planDone = c.plan ? c.plan.length : 0; c.emergency = 1;
       }
       if (c.isPlayer && c.lap === R.laps - 1 && R.lastLapAnnounced < 1) {
         R.lastLapAnnounced = 1; R.radio.push({ lap: c.lap + 1, text: RADIO.last[0] });
@@ -542,12 +693,29 @@ function stepRace(R, dt) {
       const repair = c.dmg > 15 ? DMG.repairTime : 0;
       /* putting fuel in is not free: the sprint plan pays a little for it */
       const fuelTime = (c.isPlayer && R.refuel) ? REFUEL_TIME : 0;
-      c.pitT = c.spec.pitTime * (R.sc.active ? SC_PIT_MUL : 1) + repair + fuelTime;
+      /* driving the lane costs time too: the merge point moves with the lane,
+         so the seconds it takes to cover it go back on the stop */
+      const laneSpec = pitLaneSpec(T);
+      R.laneComp = Math.max(0, laneSpec.exit - 26) / 44;
+      /* the lane drive is part of the stop, so the safety car shortens it too */
+      c.pitT = (c.spec.pitTime + R.laneComp) * (R.sc.active ? SC_PIT_MUL : 1) + repair + fuelTime;
       c.nextComp = chooseNextTyre(R, c);
+      /* the stop is served on the pit lane: roll in, sit in this car's box,
+         pull out. The time lost is still exactly pitT. */
+      c.pitDur = c.pitT; c.pitProg = 0;
+      /* the lane and the boxes are laid out from the same track spec the
+         drawing uses, so a car rolls to a real box and leaves at the merge */
+      const lane = pitLaneSpec(T);
+      c.pitU0 = 1 - lane.exit / lane.total;
+      c.pitExitM = lane.exit;
+      c.pitU = c.pitU0;
+      c.pitBoxU = Math.min(0.985, c.pitU0 + 0.045 + (c.num % 5) * 0.036);
+      c.stuck = 0;
       R.events.push({ t: R.t, type: 'pit', car: c.name });
       if (R.sc.active) R.stats.scPits++;
       if (c.isPlayer) {
         R.pitLost.P += c.pitT;
+        R.playerPit = { lap: c.lap, t: R.t };
         R.radio.push({ lap: c.lap + 1, text: RADIO.pit[0] });
         AUD.play('pit');
       }
@@ -572,6 +740,7 @@ function stepRace(R, dt) {
           a.v *= 0.86; b.v *= 0.9;
           a.laneT = a.lane > 0 ? 1.6 : -1.6;
           R.contact++; R.stats.contact++;
+          fxAdd(R, 'spark', a, 3); fxAdd(R, 'smoke', a, 1);
           if (a.isPlayer || b.isPlayer) { R.radio.push({ lap: R.player.lap + 1, text: RADIO.contact[0] }); AUD.play('crash'); }
           R.events.push({ t: R.t, type: 'contact' });
           if (!R.sc.active && (a.dmg > DMG.terminal || b.dmg > DMG.terminal) && R.rng() < 0.26) deploySC(R, 'crash');
@@ -659,7 +828,10 @@ function pressRate(R, c, ahead) {
      two-stop a strategy and not just a tax) */
   const fresh = clamp(ahead.wear - c.wear, 0, 0.50);
   const outLap = (c.outLapT || 0) > 0 ? 0.16 : 0;
-  return clamp(0.30 + d + fresh * 1.25 + outLap, 0, 2.1) * R.T.def.overtake * (0.5 + c.spec.brave * 0.9) * (ahead.dnf ? 6 : 1);
+  /* the dive artist leans on the car in front for real, and the rain master
+     does it on a wet track; a defender in front makes the move harder */
+  const style = c.spec.style === 'attack' ? 0.18 : (c.spec.style === 'rain' && R.weather.wet > 0.28) ? 0.18 : 0;
+  return clamp(0.30 + d + fresh * 1.25 + outLap + style, 0, 2.1) * R.T.def.overtake * (0.5 + c.spec.brave * 0.9) * (ahead.dnf ? 6 : 1) * (ahead.aiDefend ? 0.86 : 1);
 }
 
 function resolvePass(R, c) {
@@ -667,8 +839,10 @@ function resolvePass(R, c) {
   c.passTarget = null;
   c.laneT = 0;
   if (!tgt) return;
+  const gain = Math.max(1, (c.pos || 1) - (tgt.pos || 1));
   if (progOf(R, c) > progOf(R, tgt)) {
     c.press = 0;
+    passPop(R, c, gain);
     if (c.isPlayer) {
       R.overtakes++;
       const p = posOf(R, c);
@@ -714,7 +888,11 @@ function updateOrder(R) {
     return progOf(R, b) - progOf(R, a);
   });
   ord.forEach((c, i) => {
-    if (c.pos && c.pos !== i + 1) c.prevPos = c.pos;
+    if (c.pos && c.pos !== i + 1) {
+      c.prevPos = c.pos;
+      c.posD = c.pos - (i + 1);      // positive = places gained
+      c.posDT = R.t;
+    }
     c.pos = i + 1;
   });
   R.order = ord;
