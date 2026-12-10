@@ -17,12 +17,12 @@ function defaultMeta() {
   DRIVERS.forEach(d => dr[d.id] = d.unlock === 0);
   TRACKS.forEach(t => tr[t.id] = t.unlock === 0);
   return { v: 1, trophies: 0, chassis: ch, drivers: dr, tracks: tr, achs: {},
-    seasons: 0, wins: 0, races: 0, pods: 0, bestTrack: {}, partSeen: {}, gp: {} };
+    seasons: 0, wins: 0, races: 0, pods: 0, bestTrack: {}, partSeen: {}, gp: {}, hall: [] };
 }
 function loadMeta() {
   try {
     const s = JSON.parse(localStorage.getItem(META_KEY) || 'null');
-    if (s && s.v === 1) { APP.meta = Object.assign(defaultMeta(), s); if (!APP.meta.gp) APP.meta.gp = {}; return; }
+    if (s && s.v === 1) { APP.meta = Object.assign(defaultMeta(), s); if (!APP.meta.gp) APP.meta.gp = {}; if (!Array.isArray(APP.meta.hall)) APP.meta.hall = []; return; }
   } catch (e) { }
   APP.meta = defaultMeta();
   if (!APP.meta.gp) APP.meta.gp = {};
@@ -121,7 +121,7 @@ function rivalPlans(run, track, laps) {
 }
 
 function rivalEntries(run, round) {
-  const base = 0.4 + round * 0.78 + (run.season - 1) * 2.2;
+  const base = 0.4 + round * 0.64 + (run.season - 1) * 1.95;
   return run.rivals.map((r, i) => {
     const ch = teamChassis(r.carId);
     const dr = driverById(r.driver);
@@ -186,7 +186,14 @@ function predictedGrid(run, track, setup) {
   return { pos, lap: myLap, best: rivals.length ? Math.min.apply(null, rivals.map(r => r.lap)) : myLap, field: all };
 }
 
-function fuelLoadFor(setup) { return setup.fuel === 'light' ? 0.93 : setup.fuel === 'full' ? 1.13 : 1.0; }
+function fuelLoadFor(setup) { return setup.fuel === 'light' ? 0.62 : setup.fuel === 'full' ? 1.20 : 1.05; }
+/* how many radio calls each plan gets: a two-stop car has fresh tyres to
+   spend on pushing, a no-stop car has to nurse one set all race */
+function callsFor(setup) {
+  if (setup.pit === 'two') return { push: 3, save: 2 };
+  if (setup.pit === 'zero') return { push: 1, save: 3 };
+  return { push: 2, save: 2 };
+}
 function lapsFor(track) { return clamp(Math.round(27500 / track.len), 6, 12); }
 
 /* ---------- contract line / per-race target ---------- */
@@ -358,9 +365,11 @@ function startRace(setup, opts) {
   const cfg = {
     seed, track, laps, timeScale, round: run.round, plan: { laps: planLaps, done: 0 },
     setup: setup, fuelLoad: fuelLoadFor(setup), fuelMax: fuelLoadFor(setup),
+    refuel: setup.pit === 'two',
     weather, wetStart: weather.wetStart || 0, lapPar: parLap,
     playerSpec: Object.assign({}, spec, { vmax: spec.vmax * sm0.vmax, mu: spec.mu * sm0.mu }),
     playerEntry: { driver: driverById(run.driver), chassis: chassisById(run.chassis), teamName: '내 팀' },
+    callPush: callsFor(setup).push, callSave: callsFor(setup).save,
     rivals: rivalEntries(run, opts.round != null ? opts.round : run.round).map((r, i) =>
       Object.assign({}, r, { plan: rivalPlans(run, track, laps)[i] }))
   };
@@ -382,6 +391,31 @@ function startRace(setup, opts) {
 }
 
 /* ---------- race control calls ---------- */
+/* what the pit wall is telling you right now: a cheap safety-car stop, an
+   undercut on the car ahead, or a pit window that has just opened */
+function strategyHint(R) {
+  const p = R.player;
+  if (!p || p.dnf || p.finished || p.pitT > 0) return null;
+  const lapsLeft = R.laps - p.lap;
+  if (R.sc.active && p.lap < R.laps - 1)
+    return { k: 'sc', tag: 'SC 피트', text: `세이프티카 — 피트 손실 60% (${Math.round(p.spec.pitTime)}초→${Math.round(p.spec.pitTime * SC_PIT_MUL)}초). 지금 들어가면 대열 뒤에서 재출발` };
+  const ahead = findAhead(R, p, 400);
+  if (ahead && !ahead.dnf && ahead.pitT <= 0) {
+    const gapS = (progOf(R, ahead) - progOf(R, p)) / Math.max(20, p.v || 40);
+    const theirPit = (!ahead.isPlayer && ahead.plan && ahead.planDone < ahead.plan.length)
+      ? ahead.plan[ahead.planDone] - ahead.lap : 99;
+    if (gapS < 9 && ahead.wear > p.wear + 0.10 && theirPit >= 1 && theirPit <= 2 && lapsLeft > 2)
+      return { k: 'under', tag: '언더컷', text: `앞차 ${ahead.name} 피트 예상 — 지금 들어가면 언더컷` };
+    if (gapS < 4 && ahead.wear > 0.62 && p.wear < ahead.wear - 0.08 && lapsLeft > 2)
+      return { k: 'under2', tag: '언더컷', text: `앞차 ${ahead.name} 타이어가 끝났습니다 — 지금 피트로 언더컷` };
+  }
+  if (p.wear > 0.58 && lapsLeft >= 3 && p.pitCount === 0)
+    return { k: 'win', tag: '피트 윈도우', text: `피트 윈도우 열림 — 타이어 ${Math.round((1 - p.wear) * 100)}% · ${lapsLeft}랩 남음` };
+  if (R.plan && R.plan.done < R.plan.laps.length && R.plan.laps[R.plan.done] - p.lap === 1)
+    return { k: 'next', tag: '다음 랩', text: '다음 랩 피트 — 크루 준비' };
+  return null;
+}
+
 function callPit() {
   const R = APP.race; if (!R || R.phase === 'done') return false;
   const p = R.player;
@@ -427,15 +461,15 @@ function analyzeRace(R) {
     const wear = ((L.wear0 != null ? L.wear0 : L.wear) + L.wear) / 2;
     const dmg = ((L.dmg0 != null ? L.dmg0 : L.dmg) + L.dmg) / 2;
     const fuelV = ((L.fuel0 != null ? L.fuel0 : L.fuel) + L.fuel) / 2;
-    const base = lapTime(T, c.spec.vmax * (1 - 0.014), c.spec.mu * corner);
+    const base = lapTime(T, c.spec.vmax * (1 - FUEL_K), c.spec.mu * corner);
     const t1 = base; // fresh tyre reference
-    const wearT = lapTime(T, c.spec.vmax * (1 - 0.014), c.spec.mu * corner * gripWear(wear));
-    const tyre = lapTime(T, c.spec.vmax * (1 - 0.014), c.spec.mu * corner * gripWear(wear) * gripOf(L.comp, L.wet, c.spec.wet));
-    const dmgT = lapTime(T, c.spec.vmax * (1 - 0.014) * (1 - dmg / 700), c.spec.mu * corner * gripWear(wear) * gripOf(L.comp, L.wet, c.spec.wet) * (1 - dmg / 520));
+    const wearT = lapTime(T, c.spec.vmax * (1 - FUEL_K), c.spec.mu * corner * gripWear(wear));
+    const tyre = lapTime(T, c.spec.vmax * (1 - FUEL_K), c.spec.mu * corner * gripWear(wear) * gripOf(L.comp, L.wet, c.spec.wet));
+    const dmgT = lapTime(T, c.spec.vmax * (1 - FUEL_K) * (1 - dmg / 700), c.spec.mu * corner * gripWear(wear) * gripOf(L.comp, L.wet, c.spec.wet) * (1 - dmg / 520));
     const modeMul = L.mode === 'attack' ? 1.016 : L.mode === 'save' ? 0.982 : 1;
-    const mode = lapTime(T, c.spec.vmax * (1 - 0.014) * modeMul * (1 - dmg / 700), c.spec.mu * corner * gripWear(wear) * gripOf(L.comp, L.wet, c.spec.wet) * (1 - dmg / 520));
-    const fuelF = c.fuelMax > 0 ? clamp(fuelV / c.fuelMax, 0, 1.2) : 1;
-    const fuel = lapTime(T, c.spec.vmax * (1 - 0.014 * fuelF) * modeMul * (1 - dmg / 700), c.spec.mu * corner * gripWear(wear) * gripOf(L.comp, L.wet, c.spec.wet) * (1 - dmg / 520));
+    const mode = lapTime(T, c.spec.vmax * (1 - FUEL_K) * modeMul * (1 - dmg / 700), c.spec.mu * corner * gripWear(wear) * gripOf(L.comp, L.wet, c.spec.wet) * (1 - dmg / 520));
+    const fuelF = clamp(fuelV, 0, 1.30);
+    const fuel = lapTime(T, c.spec.vmax * (1 - FUEL_K * fuelF) * modeMul * (1 - dmg / 700), c.spec.mu * corner * gripWear(wear) * gripOf(L.comp, L.wet, c.spec.wet) * (1 - dmg / 520));
     return { base, wear: wearT, tyre, dmg: dmgT, mode, fuel, dry };
   }
   let carBase = 0, dWear = 0, dTyre = 0, dDmg = 0, dMode = 0, dFuel = 0, dPit = 0, dPitx = 0, dRest = 0;
@@ -447,7 +481,7 @@ function analyzeRace(R) {
   for (let i = 0; i < nLap; i++) {
     const a = me.laps[i], b = ref.laps[i];
     // par (fresh, dry, no damage, normal, full fuel) difference
-    carBase += lapTime(T, me.spec.vmax * (1 - 0.014), me.spec.mu * corner) - lapTime(T, ref.spec.vmax * (1 - 0.014), ref.spec.mu * corner);
+    carBase += lapTime(T, me.spec.vmax * (1 - FUEL_K), me.spec.mu * corner) - lapTime(T, ref.spec.vmax * (1 - FUEL_K), ref.spec.mu * corner);
     const ca = chain(me, a), cb = chain(ref, b);
     dWear += (ca.wear - ca.base) - (cb.wear - cb.base);
     dTyre += (ca.tyre - ca.wear) - (cb.tyre - cb.wear);
@@ -559,7 +593,9 @@ function finishRunRound(R) {
     if (run.adapt.left <= 0) run.adapt = null;
   }
   run.money += prize;
-  run.history.push({ track: track.id, pos, pts, dnf: res.dnf, time: res.time });
+  const bestLap = R.player.laps.length ? Math.min.apply(null, R.player.laps.map(l => l.t)) : null;
+  if (bestLap && (!run.bestLap || bestLap < run.bestLap)) run.bestLap = bestLap;
+  run.history.push({ track: track.id, pos, pts, dnf: res.dnf, time: res.time, best: bestLap });
   // standings
   res.order.forEach(o => {
     if (o.isPlayer) run.standings.__player = (run.standings.__player || 0) + (o.dnf ? 0 : (POINTS[o.pos - 1] || 0));
@@ -610,6 +646,33 @@ function seasonSummary() {
   const meIdx = order.findIndex(o => o.me) + 1;
   const passed = run.points >= CUT[SEASON_RACES - 1];
   return { order, pos: meIdx, passed };
+}
+
+/* the season as it goes into the record room */
+function seasonRecord(run, passed) {
+  const sum = seasonSummary();
+  const wins = run.history.filter(h => !h.dnf && h.pos === 1).length;
+  const pods = run.history.filter(h => !h.dnf && h.pos <= 3).length;
+  const best = run.bestLap || run.history.reduce((m, h) => h.best ? Math.min(m, h.best) : m, 99);
+  return {
+    season: run.season, driver: run.driver, chassis: run.chassis,
+    pts: run.points, pos: sum.pos, wins, pods, bestLap: best < 99 ? best : null,
+    trophies: run.trophies || 0, passed: !!passed,
+    parts: (run.own || run.parts || []).length, sponsors: (run.sponsorDone || []).length,
+    races: run.history.length, at: Date.now()
+  };
+}
+function pushHall(rec) {
+  const M = APP.meta;
+  if (!Array.isArray(M.hall)) M.hall = [];
+  M.hall.push(rec);
+  if (M.hall.length > 24) M.hall = M.hall.slice(-24);
+  saveMeta();
+}
+/* what the next season asks of you */
+function nextSeasonLine(run) {
+  const next = (run.season || 1) + 1;
+  return `시즌 ${next} — 상대 페이스 +${(2.2).toFixed(1)}, 계약선 ${CUT[SEASON_RACES - 1]}점. 남은 트로피 ★${APP.meta.trophies}로 차체·드라이버를 열 수 있습니다.`;
 }
 
 /* ---------- garage / unlocks ---------- */

@@ -66,7 +66,7 @@ def run(p, W, H):
     pg.click(".poCard [data-act='pause']"); pg.wait_for_timeout(200)
     chk(tag, "resumed", pg.evaluate("APP.paused") is False)
     pg.click("[data-act='call-push']"); pg.wait_for_timeout(150)
-    chk(tag, "push used", pg.evaluate("APP.race.call.push") == 1)
+    chk(tag, "push used", pg.evaluate("APP.race.call.push") == 2)  # a two-stop gets 3
     pg.click("[data-act='call-save']"); pg.wait_for_timeout(150)
     chk(tag, "save used", pg.evaluate("APP.race.call.save") == 1)
     pg.click("[data-act='call-pit']"); pg.wait_for_timeout(150)

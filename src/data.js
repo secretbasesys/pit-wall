@@ -9,9 +9,9 @@ const PAL = {
 };
 
 const TIRE = {
-  S: { id: 'S', name: '소프트', short: 'S', dry: 1.055, damp: 0.76, wet: 0.52, wear: 1.55, color: '#cf3a2b', slick: 1 },
+  S: { id: 'S', name: '소프트', short: 'S', dry: 1.12, damp: 0.76, wet: 0.52, wear: 1.40, color: '#cf3a2b', slick: 1 },
   M: { id: 'M', name: '미디엄', short: 'M', dry: 1.000, damp: 0.735, wet: 0.50, wear: 1.00, color: '#d99a2b', slick: 1 },
-  H: { id: 'H', name: '하드', short: 'H', dry: 0.958, damp: 0.715, wet: 0.49, wear: 0.70, color: '#f2ead8', slick: 1 },
+  H: { id: 'H', name: '하드', short: 'H', dry: 0.955, damp: 0.715, wet: 0.49, wear: 0.66, color: '#f2ead8', slick: 1 },
   I: { id: 'I', name: '인터', short: 'I', dry: 0.845, damp: 1.010, wet: 0.955, wear: 0.95, color: '#4a8f3a', slick: 0 },
   W: { id: 'W', name: '풀웻', short: 'W', dry: 0.770, damp: 0.955, wet: 1.050, wear: 0.85, color: '#1d5f77', slick: 0 }
 };
@@ -180,12 +180,13 @@ const SETUP_LABEL = {
   engine: { save: ['연비', '느리지만 연료를 아낀다'], normal: ['표준', '무난한 출력'], attack: ['푸시', '빠르지만 연료·타이어를 먹는다'] },
   tyre: { S: ['소프트', '빠르지만 빨리 닳는다'], M: ['미디엄', '표준'], H: ['하드', '느리지만 오래 간다'] },
   aero: { low: ['직선형', '최고속도 +, 코너 -'], mid: ['균형', '무난'], high: ['다운포스', '코너 +, 직선 -'] },
-  fuel: { light: ['가볍게', '빠르지만 연료가 모자랄 수 있다'], mid: ['표준', '무난'], full: ['가득', '무겁지만 안전하다'] },
-  pit: { one: ['1정지', '피트 한 번'], two: ['2정지', '두 번 · 새 타이어를 두 번'], zero: ['무피트', '피트 없이 끝까지'] }
+  fuel: { light: ['가볍게', '가장 빠름 · 보급 없으면 바닥'], mid: ['표준', '무난'], full: ['가득', '무겁지만 안전하다'] },
+  pit: { one: ['1정지', '피트 한 번'], two: ['2정지', '두 번 · 스틴트마다 소프트 + 연료 보급'], zero: ['무피트', '피트 없이 끝까지'] }
 };
 
 /* team colours used on the map so bunched cars stay apart */
-const CAR_COLORS = ['#1d5f77', '#b2791a', '#4a6b3a', '#463c2e', '#9e2a1e', '#14465a', '#6d5f4b', '#cf3a2b', '#d99a2b'];
+/* no reds here: red belongs to the player's car only */
+const CAR_COLORS = ['#1d5f77', '#b2791a', '#4a6b3a', '#463c2e', '#2f6b4f', '#14465a', '#7a4a86', '#a86b2c', '#3a4f7a'];
 
 /* sponsor contracts: sign one for the next race, get paid up front, bonus if the goal is met */
 /* sponsor contracts run for three races: an up-front cheque, a bonus each
@@ -270,6 +271,7 @@ const RADIO = {
   sc: ['세이프티카 나왔습니다. 지금 피트가 이득입니다.', '세이프티카. 간격이 붙습니다.'],
   scIn: ['세이프티카 인. 다시 달립니다.', '재출발! 간격이 없습니다 — 밀어붙이세요.'],
   pit: ['박스 박스. 피트에 들어갑니다.', '타이어 교체 완료. 나갑니다.'],
+  refuel: ['연료 보급 완료. 다시 가볍습니다.'],
   fuel: ['연료가 부족합니다. 리미트 모드.'],
   contact: ['접촉! 차가 상했습니다.', '부딪혔습니다. 조심하세요.'],
   dmgWarn: ['차가 상했습니다. 피트에서 정비할 수 있습니다.', '손상이 쌓이고 있습니다. 정비가 필요합니다.'],

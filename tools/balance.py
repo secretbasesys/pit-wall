@@ -10,10 +10,13 @@ JS = r"""
 (seasons) => {
   const out = { races: [], seasons: [], gaps: [], residual: [], dnf: 0 };
   function pickSetup(track, run) {
-    const wearNeed = track.wear > 1.15 ? 'two' : 'one';
-    const st = { engine: 'normal', tyre: track.wear > 1.15 ? 'M' : 'M', aero: 'mid', fuel: 'mid', pit: wearNeed };
+    // what a player learns after a few races: softs when the tyres last,
+    // two stops when the track eats them, a light tank to save a stop
+    const st = { engine: 'normal', tyre: 'M', aero: 'mid', fuel: 'mid', pit: 'one' };
+    if (track.wear >= 1.05) { st.pit = 'two'; st.tyre = 'S'; st.fuel = 'light'; }
+    else if (track.wear < 0.95 && zeroPitAllowed(run)) { st.pit = 'zero'; st.tyre = 'H'; st.fuel = 'mid'; }
+    else { st.pit = 'one'; st.tyre = 'M'; st.fuel = 'mid'; }
     if (track.overtake < 0.7) st.aero = 'high';
-    if (track.wear < 0.9 && track.len > 3800) st.tyre = 'S';
     return st;
   }
   for (let s = 0; s < seasons; s++) {
@@ -29,7 +32,17 @@ JS = r"""
       const st = pickSetup(track, run);
       const R = startRace(st);
       let n = 0;
-      while (R.phase !== 'done' && n < 60000) { stepRace(R, 0.05); n++; }
+      const lim = st.pit === 'two' ? 3 : 2;
+      R.call.push = lim; R.call.save = 2;
+      while (R.phase !== 'done' && n < 90000) {
+        stepRace(R, 0.05); n++;
+        const p = R.player;
+        if (p.pitT <= 0 && R.call.push > 0 && p.mode !== 'attack' && p.lap < R.laps - 1 && p.wear < 0.5) {
+          const ah = findAhead(R, p, 22);
+          if ((ah || p.lap >= Math.floor(R.laps * 0.75)) && !R.sc.active) callMode('attack');
+        }
+        if (p.pitT <= 0 && R.call.save > 0 && p.wear > 0.75 && p.mode !== 'save') callMode('save');
+      }
       const res = R.result;
       const pos = res.dnf ? 10 : res.pos;
       const out2 = finishRunRound(R);
@@ -47,7 +60,8 @@ JS = r"""
                        laps: R.laps, pit: R.player.pitCount, grid: R.gridPos, overtakes: R.overtakes });
       // rewards
       const ro = R.rng;
-      const offers = partOffers(ro, run.round + 1).filter(p => !run.parts.includes(p.id) && p.rar > 0);
+      const offers = partOffers(ro, run.round + 1).filter(p => !run.parts.includes(p.id) && p.rar > 0)
+        .sort((a, b) => b.rar - a.rar);
       if (offers.length) applyPart(offers[0]);
       if (isCutFailed()) { season.passed = false; break; }
       season.round = run.round;
@@ -62,7 +76,7 @@ with sync_playwright() as p:
     b, pg = launch(p, 390, 844, 1)
     errs = []
     pg.on("pageerror", lambda e: errs.append(str(e)[:200]))
-    open_game(pg)
+    open_game(pg, os.environ.get("URL"))
     pg.wait_for_timeout(400)
     data = pg.evaluate(JS, SEASONS)
     print("errors:", errs[:3])

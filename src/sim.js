@@ -43,7 +43,7 @@ function wearOf(comp, wet) {
 }
 /* wet state expected n laps from now — used by the radar and the forecast */
 function forecastWet(W, fromLap, lapT, n) {
-  let wet = W.wet, raining = W.raining, out = [];
+  let wet = W.wet || 0, raining = !!W.raining, out = [];
   const step = lapT;
   for (let i = 1; i <= n; i++) {
     const lap = fromLap + i;
@@ -72,8 +72,8 @@ function carSpec(chassis, parts, driver) {
   const dr = driver;
   const vmax = 62 + power * 0.20 + (dr.pace - 60) * 0.05;
   const mu = 1.14 + aero * 0.0052 + (dr.pace - 60) * 0.0006;
-  const wearRate = 0.155 * (1 + (60 - chas) * 0.005) * (1 - (dr.smooth - 60) * 0.0035) + wearAdd * 0.10;
-  const pitTime = clamp(17 + pitAdd, 11, 24);
+  const wearRate = 0.217 * (1 + (60 - chas) * 0.005) * (1 - (dr.smooth - 60) * 0.0035) + wearAdd * 0.10;
+  const pitTime = clamp(13.0 + pitAdd, 9, 22);
   const dnf = clamp((0.055 - (chas - 50) * 0.0009) * reliabMul - (dr.id === 'park' ? 0.012 : 0), 0.006, 0.10);
   return {
     power, aero, chas, vmax, mu, wearRate, pitTime, dnf, fuelMod: fuelAdd,
@@ -144,8 +144,8 @@ function createRace(cfg) {
     },
     sc: { active: false, laps: 0, timer: 0 }, radio: [], events: [], order: cars.slice(),
     plan: cfg.plan || { laps: [], done: 0 },
-    call: { push: 2, save: 2 }, pitLost: { P: 0 }, started: false,
-    officeDone: false, overtakes: 0, contact: 0, maxPos: 0, minPos: 99,
+    call: { push: cfg.callPush != null ? cfg.callPush : 2, save: cfg.callSave != null ? cfg.callSave : 2 }, pitLost: { P: 0 }, started: false,
+    officeDone: false, overtakes: 0, contact: 0, maxPos: 0, minPos: 99, refuel: !!cfg.refuel,
     round: cfg.round, finishOrder: [], highlight: null, lastLapAnnounced: 0,
     stats: { sc: 0, contact: 0, spins: 0, mistakes: 0, rain: 0, rivalDnf: 0, playerDnf: 0, scPits: 0, flips: 0 },
     lapPar: cfg.lapPar || 40
@@ -177,9 +177,15 @@ function carMu(c, wet) {
   const g = gripOf(c.tyre.comp, wet, c.spec.wet) * gripWear(c.wear) * (1 - c.dmg / 520);
   return c.spec.mu * g;
 }
+/* the weight penalty is measured against a full race load, not against the
+   car's own tank, so a light load really is a lighter car — and a two-stop
+   car that refuels at each stop runs light for the whole race */
+const FUEL_K = 0.060;
+/* under a safety car the whole field crawls, so a stop costs less than half of
+   what it costs at racing speed — the classic cheap-stop window */
+const SC_PIT_MUL = 0.45;
 function carVmax(c, idx) {
-  const fuelFrac = c.fuelMax > 0 ? clamp(c.fuel / c.fuelMax, 0, 1.2) : 0;
-  let v = c.spec.vmax * (1 - 0.014 * fuelFrac) * (1 - c.dmg / 700);
+  let v = c.spec.vmax * (1 - FUEL_K * clamp(c.fuel, 0, 1.30)) * (1 - c.dmg / 700);
   if (c.mode === 'attack') v *= 1.016;
   if (c.mode === 'save') v *= 0.982;
   if (c.fuel <= 0) v *= 0.72;
@@ -272,6 +278,7 @@ function stepRace(R, dt) {
       if (c.pitT <= 0) {
         c.tyre.comp = c.nextComp || c.tyre.comp;
         c.tyre.wear = 0; c.wear = 0;
+        if (c.isPlayer && R.refuel) { c.fuel = c.fuelMax; if (R.radio) R.radio.push({ lap: c.lap + 1, text: RADIO.refuel[0] }); }
         if (c.dmg > 0) { c.dmg = Math.max(0, c.dmg - DMG.repair); c.repairs++; }
         c.s += 26; // pit exit: rejoins down the lane, not on the pit box
         c.recovPit = 3.0; c.ghostT = 2.6;
@@ -488,7 +495,7 @@ function stepRace(R, dt) {
       c.pitRequest = false;
       c.pitCount++;
       const repair = c.dmg > 15 ? DMG.repairTime : 0;
-      c.pitT = c.spec.pitTime * (R.sc.active ? 0.55 : 1) + repair;
+      c.pitT = c.spec.pitTime * (R.sc.active ? SC_PIT_MUL : 1) + repair;
       c.nextComp = chooseNextTyre(R, c);
       R.events.push({ t: R.t, type: 'pit', car: c.name });
       if (R.sc.active) R.stats.scPits++;
@@ -557,9 +564,17 @@ function chooseNextTyre(R, c) {
   if (wet > 0.55) return 'W';
   if (wet > 0.22) return 'I';
   if (c.isPlayer) {
-    const cur = c.tyre.comp;
-    if (cur === 'S' || cur === 'M' || cur === 'H') return cur === 'S' ? 'M' : cur === 'M' ? 'S' : 'M';
-    return 'M';
+    /* the two-stop plan is a sprint plan: fresh softs every stint */
+    if (R.setup && R.setup.pit === 'two') return 'S';
+    /* otherwise the crew fits the softest compound that will last to the
+       next stop (or the flag) — no more arriving on a tyre that is gone */
+    const next = R.plan && R.plan.done < R.plan.laps.length ? R.plan.laps[R.plan.done] : R.laps;
+    const rem = Math.max(1, next - c.lap);
+    for (const comp of ['S', 'M', 'H']) {
+      const endWear = c.spec.wearRate * (R.T.def.wear || 1) * TIRE[comp].wear * rem;
+      if (endWear <= 0.85) return comp;
+    }
+    return 'H';
   }
   return c.planComp || 'M';
 }

@@ -67,6 +67,7 @@ const UI = {
       case 'new': AUD.play('tap'); APP.seedPick = Math.floor(Math.random() * 1e9); this.screenSeason(); break;
       case 'cont': AUD.play('tap'); this.screenSetup(); break;
       case 'garage': AUD.play('tap'); this.screenGarage(); break;
+      case 'hall': AUD.play('tap'); this.screenHall(); break;
       case 'codex': AUD.play('tap'); this.screenCodex(); break;
       case 'gp': AUD.play('tap'); this.screenGP(); break;
       case 'gp-go': this.startGPScreen(); break;
@@ -134,6 +135,7 @@ const UI = {
           <button class="btn ghost gpBtn" data-act="gp">오늘의 그랑프리<small>${esc(gp.track.name)} · ${gb && gb.best ? '기록 ' + fmtTime(gb.best) : '첫 도전'}</small></button>
           <div class="tRow">
             <button class="btn mini ghost" data-act="garage">차고 · ★${M.trophies}</button>
+            <button class="btn mini ghost" data-act="hall">기록실</button>
             <button class="btn mini ghost" data-act="codex">도감</button>
             <button class="btn mini ghost icon" data-act="mute">${AUD.muted ? '소리 끔' : '소리 켬'}</button>
           </div>
@@ -303,12 +305,13 @@ const UI = {
           <div class="wxStrip">
             <div class="wxHead"><b>${stageName(wx.wetNow)}</b><span>${radarNote(wx, 0)}</span></div>
             <div class="radar">${radarCells(wx, 0, laps, wx.lapT, 7)}</div>
-            <div class="wxSub">${wx.rainStart != null ? `레이스 중 비 · ${wx.rainStart + 1}랩경 시작 → ${wx.rainEnd + 1}랩경 그침 → 노면 마름` : (wx.type === 'cloud' ? '흐림 — 비는 없습니다' : '맑음 — 비 예보 없음')}</div>
+            <div class="wxSub">${wx.rainStart != null ? `레이스 중 비 · ${wx.rainStart}랩경 시작 → ${wx.rainEnd}랩경 그침 → 노면 마름` : (wx.type === 'cloud' ? '흐림 — 비는 없습니다' : '맑음 — 비 예보 없음')}</div>
           </div>
           <h2 class="sec">차고 <small>${esc(dr.name)} · ${won(run.money)} · 장착한 부품이 세팅 상한을 정합니다</small></h2>
           <div class="garage">${gar}</div>
           <h2 class="sec">세팅 <small>레이스는 알아서 달립니다</small></h2>
           <div class="setup">${rows}</div>
+          ${(st.fuel === 'light' && st.pit !== 'two') ? '<p class="fuelWarn">가벼운 연료는 피트마다 보급하는 <b>2정지</b>에서만 끝까지 갑니다 — 이대로면 연료가 바닥납니다.</p>' : ''}
           <div class="predict">
             <div class="pBig">페이스 <b>P${pred.pos}</b></div>
             <div class="pSmall">예상 랩 ${fmtTime(pred.lap)} · 최고 상대 ${fmtTime(pred.best)}<br>${pred.pos <= 3 ? '속도는 시상대권입니다' : pred.pos <= 6 ? '포인트권 속도입니다' : '전략으로 뒤집어야 합니다'}</div>
@@ -329,6 +332,9 @@ const UI = {
     if (!APP.setup) return;
     if (k === 'pit' && v === 'zero' && APP.run && !zeroPitAllowed(APP.run)) { AUD.play('back'); return; }
     APP.setup[k] = v;
+    /* the two-stop plan is a package: soft tyres, a light load, a normal
+       engine and fuel going back in at every stop */
+    if (k === 'pit' && v === 'two') { APP.setup.tyre = 'S'; APP.setup.fuel = 'light'; APP.setup.engine = 'normal'; }
     AUD.play('tap');
     this.screenSetup();
   },
@@ -387,7 +393,7 @@ const UI = {
           <div class="wxStrip">
             <div class="wxHead"><b>${stageName(gp.weather.wetStart || 0)}</b><span>${radarNote(gp.weather, 0)}</span></div>
             <div class="radar">${radarCells(gp.weather, 0, gp.laps, Math.max(28, gp.track.len / 45), 7)}</div>
-            <div class="wxSub">${gp.weather.rainStart != null ? `비 · ${gp.weather.rainStart + 1}랩경 시작 → ${gp.weather.rainEnd + 1}랩경 그침` : '비 예보 없음'}</div>
+            <div class="wxSub">${gp.weather.rainStart != null ? `비 · ${gp.weather.rainStart}랩경 시작 → ${gp.weather.rainEnd}랩경 그침` : '비 예보 없음'}</div>
           </div>
           <h2 class="sec">세팅 <small>고정된 항목은 바꿀 수 없습니다</small></h2>
           <div class="setup">${rows}</div>
@@ -703,9 +709,12 @@ const UI = {
     if (passed) { APP.meta.seasons = Math.max(APP.meta.seasons, run.season + 1); if (!APP.meta.achs.season) APP.meta.achs.season = 1; }
     if (won1) APP.meta.achs.champ = 1;
     if (!run.history.some(h => h.dnf)) APP.meta.achs.nodnf = 1;
+    const rec = seasonRecord(run, passed);
+    if (!run.hallSaved) { run.hallSaved = 1; pushHall(rec); saveRun(); }
     const M = APP.meta;
     const canBuy = UNLOCKS.filter(u => !hasUnlock(u)).slice(0, 3);
     AUD.play(passed ? 'win' : 'lose');
+    const driver = driverById(run.driver), chassis = chassisById(run.chassis);
     this.mount(`
       <section class="screen pad">
         <div class="scroller center">
@@ -717,9 +726,16 @@ const UI = {
         : `최종 ${run.points}점. 계약선 ${CUT[Math.min(run.round, 7)]}점에 닿지 못했습니다.`}</p>
           <div class="endStats">
             <div><b>${run.points}</b><span>시즌 포인트</span></div>
-            <div><b>★${run.trophies}</b><span>이번 시즌 트로피</span></div>
-            <div><b>${run.history.filter(h => h.pos === 1).length}</b><span>우승</span></div>
+            <div><b>${rec.wins} · ${rec.pods}</b><span>우승 · 포디움</span></div>
+            <div><b>${rec.bestLap ? fmtTime(rec.bestLap) : '—'}</b><span>최고 랩</span></div>
           </div>
+          <div class="endCard">
+            <div class="ecRow"><span>시즌 ${run.season} · ${esc(driver.name)} · ${esc(chassis.name)}</span><b>${rec.races}레이스</b></div>
+            <div class="ecRow"><span>획득 부품</span><b>${rec.parts}종 보유</b></div>
+            <div class="ecRow"><span>스폰서 계약</span><b>${rec.sponsors ? rec.sponsors + '건 체결' : '없음'}</b></div>
+            <div class="ecRow"><span>이번 시즌 트로피</span><b>★${run.trophies}</b></div>
+          </div>
+          <p class="endNext">${passed ? nextSeasonLine(run) : '부품과 트로피는 그대로 남습니다 — 다음 시즌 다시 도전하세요.'}</p>
           <h2 class="sec">차고 해금</h2>
           <div class="unlockList">
             ${canBuy.length ? canBuy.map(u => `<div class="unlock ${hasUnlock(u) ? 'have' : ''}">
@@ -727,14 +743,57 @@ const UI = {
               <button class="btn mini ${M.trophies >= u.cost ? '' : 'off'}" data-act="buy" data-id="${u.kind}:${u.id}">★ ${u.cost}</button>
             </div>`).join('') : '<p class="dim">모든 해금을 열었습니다.</p>'}
           </div>
-          <p class="dim small">보유 트로피 ★${M.trophies}</p>
+          <p class="dim small">보유 트로피 ★${M.trophies} · 기록실에 시즌 기록을 남겼습니다</p>
         </div>
         <div class="foot">
+          <button class="btn ghost" data-act="hall">기록실</button>
           <button class="btn ghost" data-act="end-title">타이틀</button>
           <button class="btn red big" data-act="end-next">다음 시즌</button>
         </div>
       </section>`);
     saveMeta();
+  },
+
+  /* ---------- 기록실 (명예의 전당) ---------- */
+  screenHall() {
+    APP.screen = 'hall';
+    AUD.bgm('menu');
+    const M = APP.meta;
+    const hall = (M.hall || []).slice().reverse();
+    const bestPts = hall.reduce((m, h) => Math.max(m, h.pts), 0);
+    const bestLap = hall.reduce((m, h) => h.bestLap && h.bestLap < m ? h.bestLap : m, 9e9);
+    const champs = hall.filter(h => h.passed && h.pos === 1).length;
+    const rows = hall.map(h => `
+      <div class="hRow ${h.passed ? 'ok' : 'fail'} ${h.pts === bestPts ? 'top' : ''}">
+        <div class="hRank">${h.pos === 1 ? '★' : h.pos}<small>위</small></div>
+        <div class="hMain">
+          <b>시즌 ${h.season} · ${esc((driverById(h.driver) || { name: h.driver }).name)}</b>
+          <i>${esc((chassisById(h.chassis) || { name: h.chassis }).name)} · ${h.pts}점 · 우승 ${h.wins} · 포디움 ${h.pods}${h.bestLap ? ' · 최고 ' + fmtTime(h.bestLap) : ''}</i>
+        </div>
+        <div class="hTag">${h.passed ? (h.pos === 1 ? '챔피언' : '완주') : '계약 종료'}</div>
+      </div>`).join('');
+    this.mount(`
+      <section class="screen pad">
+        <header class="hd">
+          <button class="back" data-act="title">←</button>
+          <div class="hdTitle">기록실<small>역대 시즌 · 명예의 전당</small></div>
+          <div class="chip">★ ${M.trophies}</div>
+        </header>
+        <div class="scroller">
+          <div class="gStats">
+            <div><b>${hall.length}</b><span>시즌</span></div>
+            <div><b>${M.wins}</b><span>우승</span></div>
+            <div><b>${M.pods}</b><span>포디움</span></div>
+            <div><b>${champs}</b><span>타이틀</span></div>
+          </div>
+          <div class="hallHead">
+            <span>최고 포인트 <b>${bestPts || '—'}</b></span>
+            <span>최고 랩 <b>${bestLap < 9e9 ? fmtTime(bestLap) : '—'}</b></span>
+            <span>기록 ${hall.length}시즌</span>
+          </div>
+          ${hall.length ? `<div class="hallList">${rows}</div>` : '<p class="dim small">아직 기록이 없습니다 — 첫 시즌을 끝내면 여기에 남습니다.</p>'}
+        </div>
+      </section>`);
   },
 
   /* ---------- 차고 ---------- */
@@ -869,7 +928,9 @@ function previewWeather(run, track, laps) {
   const lpT = lapTime(T, spec.vmax, spec.mu * (track.corner || 1));
   w.lapT = lpT;
   w.wetNow = w.wetStart || 0;
-  if (w.rainStart == null) w.raining = false;
+  w.wet = w.wetStart || 0;
+  w.raining = false;
+  if (w.rainStart != null && w.rainStart === 0) w.wet = w.wetStart || 0.3;
   return w;
 }
 
@@ -1029,10 +1090,18 @@ const RACEUI = {
         ? '다음 피트 ' + planned[0] + '랩' : (p.pitCount ? '피트 완료' : '무피트');
     }
     // calls
+    const sh = strategyHint(R);
+    this.strat = sh;
+    if (sh && sh.k !== this.lastStrat && now0 - (this.lastStratAt || 0) > 7000 && R.phase !== 'done') {
+      this.lastStrat = sh.k; this.lastStratAt = now0;
+      R.radio.push({ lap: p.lap + 1, text: sh.text });
+    }
     const cp = document.getElementById('cPit');
     if (cp) {
       cp.classList.toggle('on', p.pitRequest || p.pitT > 0);
-      cp.querySelector('i').textContent = p.pitT > 0 ? '정비 중' : p.pitCount >= 3 ? '불가' : p.pitRequest ? '예약됨' : (p.dmg > 15 ? '정비 포함' : '이번 랩');
+      cp.classList.toggle('hot', !!(sh && (sh.k === 'sc' || sh.k === 'under' || sh.k === 'under2')));
+      cp.querySelector('i').textContent = p.pitT > 0 ? '정비 중' : p.pitCount >= 3 ? '불가' : p.pitRequest ? '예약됨'
+        : sh && sh.k === 'sc' ? 'SC · 손실 40%' : sh && (sh.k === 'under' || sh.k === 'under2') ? '언더컷' : (p.dmg > 15 ? '정비 포함' : '이번 랩');
     }
     const cpush = document.getElementById('cPushN');
     if (cpush) cpush.textContent = R.call.push > 0 ? R.call.push + '회' : '없음';
@@ -1045,9 +1114,10 @@ const RACEUI = {
     // hint
     const hint = document.getElementById('hintChip');
     if (hint) {
-      const h = this.hint(R);
+      const h = this.strat ? this.strat.text : this.hint(R);
       hint.textContent = h || '';
       hint.style.opacity = h ? '1' : '0';
+      hint.className = 'hintChip' + (this.strat ? ' hot' : '');
     }
     // pause overlay
     const po = document.getElementById('pauseOv');

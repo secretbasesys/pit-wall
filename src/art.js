@@ -203,7 +203,7 @@ function drawCarTop(g, x, y, ang, L, W, col, shape, isPlayer, halo) {
   g.quadraticCurveTo(hl * 0.84, noseW, hl, 0);
   g.closePath();
   g.fillStyle = fillCol; g.fill();
-  g.lineWidth = Math.max(0.9, L * 0.05); g.strokeStyle = ink; g.stroke();
+  g.lineWidth = Math.max(1.2, L * 0.062); g.strokeStyle = ink; g.stroke();
   if (s.front > 0.8) {              // front wing plank
     g.fillStyle = ink;
     g.fillRect(hl * 0.80, -hw * 0.94, Math.max(1.2, L * 0.06), hw * 1.88);
@@ -294,7 +294,7 @@ function drawRace(cv, R, tNow, dpr) {
   g.clearRect(0, 0, w, h);
   g.drawImage(L.c, 0, 0, w, h);
   const rw = L.rw;
-  const carW = clamp(rw * 1.95, 18, 30);
+  const carW = clamp(rw * 2.05, 21, 31);
 
   // rain overlay
   if (R.weather.wet > 0.05) {
@@ -356,7 +356,7 @@ function drawRace(cv, R, tNow, dpr) {
     g.beginPath(); g.ellipse(X + 1, Y + ch * 0.30, carW * 0.44, ch * 0.34, ang, 0, 6.283); g.fill();
     g.restore();
     // cream halo: in a pack the silhouettes still separate from the road
-    drawCarTop(g, X, Y, ang, carW * 1.07, ch * 1.24 * 1.20, col, c.body, c.isPlayer, true);
+    drawCarTop(g, X, Y, ang, carW * 1.09, ch * 1.24 * 1.28, col, c.body, c.isPlayer, true);
     drawCarTop(g, X, Y, ang, carW, ch * 1.24, col, c.body, c.isPlayer);
     const near = R.cars.some(o => o !== c && !o.dnf && Math.abs(progOf(R, o) - progOf(R, c)) < 30);
     if (near || c.isPlayer) badges.push({ c, X, Y, carW, col, nx, ny, rw, near });
