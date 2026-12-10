@@ -24,7 +24,7 @@ with sync_playwright() as p:
     pg.wait_for_timeout(300)
     print(pg.evaluate(RACE))
     pg.wait_for_timeout(200)
-    name = '/workspace/work/pit-wall/final/v13_uc_%d.png' % int(time.time())
+    name = '/workspace/work/pit-wall/final/v13a_undercut.png'
     pg.screenshot(path=name)
     print(name)
     b.close()

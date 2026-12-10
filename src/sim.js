@@ -120,7 +120,7 @@ function createRace(cfg) {
       id: 'R' + i, isPlayer: false, name: r.driver.name, team: r.team.name, num: 2 + i,
       img: r.driver.img, carImg: r.chassis.img, body: r.body || 'low',
       spec: sp, col: CAR_COLORS[i % CAR_COLORS.length],
-      tyre: { comp: r.startTyre, wear: 0 }, fuel: 1.0,
+      tyre: { comp: r.startTyre, wear: 0 }, fuel: 1.02,
       rivalIdx: i
     });
   });
@@ -181,13 +181,35 @@ function carMu(c, wet) {
    car's own tank, so a light load really is a lighter car — and a two-stop
    car that refuels at each stop runs light for the whole race */
 const FUEL_K = 0.060;
+/* one whole race at a normal engine drinks FUEL_RACE: the setup screen, the
+   race HUD range and the lean-mode trigger all read this one number, so what
+   they promise is what the tank actually does */
+const FUEL_RACE = 0.95;
+/* when the fuel left cannot reach the flag the pit wall leans the engine out
+   instead of letting the car stop on track: it finishes, but slower */
+const LEAN_BURN = 0.68;
+const LEAN_VMAX = 0.976;
+function modeFuel(mode) { return mode === 'attack' ? 1.16 : mode === 'save' ? 0.90 : 1; }
+function fuelPerLap(R, c, planned) {
+  const mode = planned ? 1 : modeFuel(c.mode || 'normal');
+  return FUEL_RACE / Math.max(3, R.laps) * (R.fuelMul || 1) * (1 + (c.spec.fuelMod || 0)) * mode;
+}
+/* laps of racing left in the tank, measured at a normal pace: pushing burns the
+   reserve down, and when the reserve can no longer see the flag the pit wall
+   leans the engine out (lean mode is a little slower but always finishes) */
+function fuelRangeLaps(R, c) {
+  return c.fuel / Math.max(0.0001, fuelPerLap(R, c, true) * (c.lean ? LEAN_BURN : 1));
+}
 /* under a safety car the whole field crawls, so a stop costs less than half of
    what it costs at racing speed — the classic cheap-stop window */
 const SC_PIT_MUL = 0.45;
+/* seconds of fuel going back in at a sprint stop */
+const REFUEL_TIME = 0.5;
 function carVmax(c, idx) {
   let v = c.spec.vmax * (1 - FUEL_K * clamp(c.fuel, 0, 1.30)) * (1 - c.dmg / 700);
   if (c.mode === 'attack') v *= 1.016;
   if (c.mode === 'save') v *= 0.982;
+  if (c.lean) v *= LEAN_VMAX;
   if (c.fuel <= 0) v *= 0.72;
   return v;
 }
@@ -218,6 +240,7 @@ function stepRace(R, dt) {
     if (R.gridT >= 3 * R.timeScale) {
       R.phase = 'green'; R.started = true;
       R.radio.push({ lap: 0, text: RADIO.green[0] });
+      if (R.setupFix) R.radio.push({ lap: 1, text: R.setupFix.why });
       R.banner = { text: 'GO', t0: (typeof performance !== 'undefined' ? performance.now() : 0), dur: 900 };
       AUD.play('go');
     }
@@ -278,10 +301,10 @@ function stepRace(R, dt) {
       if (c.pitT <= 0) {
         c.tyre.comp = c.nextComp || c.tyre.comp;
         c.tyre.wear = 0; c.wear = 0;
-        if (c.isPlayer && R.refuel) { c.fuel = c.fuelMax; if (R.radio) R.radio.push({ lap: c.lap + 1, text: RADIO.refuel[0] }); }
+        if (c.isPlayer && R.refuel) { c.fuel = c.fuelMax; c.lean = false; if (R.radio) R.radio.push({ lap: c.lap + 1, text: RADIO.refuel[0] }); }
         if (c.dmg > 0) { c.dmg = Math.max(0, c.dmg - DMG.repair); c.repairs++; }
         c.s += 26; // pit exit: rejoins down the lane, not on the pit box
-        c.recovPit = 3.0; c.ghostT = 2.6;
+        c.recovPit = 3.0; c.ghostT = 2.6; c.outLapT = 2;
         if (c.isPlayer) R.radio.push({ lap: c.lap + 1, text: c.repairs ? RADIO.repair[0] : RADIO.pit[1] });
       }
       continue;
@@ -317,7 +340,10 @@ function stepRace(R, dt) {
     if (ahead && !ahead.dnf && ahead.pitT <= 0) {
       const gap = progOf(R, ahead) - progOf(R, c);
       if (gap > -2 && gap < 16 && !(c.passT > 0 && c.passTarget === ahead.id)) {
-        const cap = ahead.v + 1.2;
+        /* fresh rubber can sit closer through the corner: without this a car
+           that has just stopped simply queues up again behind the worn car */
+        const freshAhead = clamp(ahead.wear - c.wear - 0.15, 0, 0.4);
+        const cap = ahead.v + 1.2 + freshAhead * 2.2;
         if (cap < vt) { vt = cap; trafficCap = true; }
         if (!R.sc.active) c.press += dt * pressRate(R, c, ahead);
       }
@@ -361,9 +387,27 @@ function stepRace(R, dt) {
     c.wear += lapFrac * c.spec.wearRate * T.def.wear * wearOf(c.tyre.comp, W.wet) *
       (c.mode === 'attack' ? 1.45 : c.mode === 'save' ? 0.68 : 1) * (1 + W.wet * 0.15);
     c.tyre.wear = c.wear;
-    const burn = 1 + (c.spec.fuelMod || 0);
-    if (!c.isPlayer) c.fuel -= lapFrac * (1 / Math.max(3, R.laps)) * 1.02 * burn;
-    else c.fuel -= lapFrac * (1 / Math.max(3, R.laps)) * (c.mode === 'attack' ? 1.16 : c.mode === 'save' ? 0.9 : 1) * burn;
+    /* lean out before the tank is empty: the pit wall reads the range the same
+       way the HUD does, so a light load never dies silently on track */
+    const lapsToGo = (R.laps - c.lap) - clamp(c.s / R.T.len, 0, 1);
+    /* a plan that puts fuel back in only has to reach the next box, not the
+       flag: counting the whole race here made every sprint stint lean out */
+    let horizon = lapsToGo;
+    if (c.isPlayer && R.refuel && R.plan && R.plan.done < R.plan.laps.length) {
+      const toStop = R.plan.laps[R.plan.done] - c.lap - clamp(c.s / R.T.len, 0, 1);
+      horizon = Math.min(horizon, Math.max(0.1, toStop) + 0.2);
+    }
+    /* a stop is booked or being served: the tank is about to be filled, so
+       the next horizon is the stop itself, not the one after it */
+    if (!c.lean && !c.pitRequest && c.pitT <= 0 && horizon > 0 && fuelRangeLaps(R, c) < horizon + 0.25) {
+      c.lean = true;
+      if (c.isPlayer) {
+        R.stats.lean = (R.stats.lean || 0) + 1;
+        R.radio.push({ lap: c.lap + 1, text: RADIO.lean[0] });
+      }
+    }
+    const burn = (1 + (c.spec.fuelMod || 0)) * (c.lean ? LEAN_BURN : 1);
+    c.fuel = Math.max(0, c.fuel - lapFrac * (FUEL_RACE / Math.max(3, R.laps)) * (R.fuelMul || 1) * modeFuel(c.mode) * burn);
 
     // wet-track mistakes: slicks + pushing = spin (visible, survivable, damages the car)
     const slick = TIRE[c.tyre.comp].slick;
@@ -425,6 +469,7 @@ function stepRace(R, dt) {
     if (c.s >= T.len) {
       c.s -= T.len;
       c.lap++;
+      if (c.outLapT > 0) c.outLapT--;
       const lapT2 = R.t - c.lapStart;
       c.lapStart = R.t;
       const acc = c.acc || { traf: 0, sc: 0, draft: 0, mist: 0, pit: 0 };
@@ -467,9 +512,9 @@ function stepRace(R, dt) {
 
       // reliability + accumulated damage
       let failed = false;
-      if (R.rng() < c.spec.dnf * 0.055) failed = true;
+      if (R.rng() < c.spec.dnf * 0.045) failed = true;
       if (!failed && c.dmg > DMG.dnfFrom) {
-        const p = clamp((c.dmg - DMG.dnfFrom) / 44, 0, 0.55) * 0.21;
+        const p = clamp((c.dmg - DMG.dnfFrom) / 44, 0, 0.55) * 0.18;
         if (R.rng() < p) failed = true;
       }
       if (failed) {
@@ -495,7 +540,9 @@ function stepRace(R, dt) {
       c.pitRequest = false;
       c.pitCount++;
       const repair = c.dmg > 15 ? DMG.repairTime : 0;
-      c.pitT = c.spec.pitTime * (R.sc.active ? SC_PIT_MUL : 1) + repair;
+      /* putting fuel in is not free: the sprint plan pays a little for it */
+      const fuelTime = (c.isPlayer && R.refuel) ? REFUEL_TIME : 0;
+      c.pitT = c.spec.pitTime * (R.sc.active ? SC_PIT_MUL : 1) + repair + fuelTime;
       c.nextComp = chooseNextTyre(R, c);
       R.events.push({ t: R.t, type: 'pit', car: c.name });
       if (R.sc.active) R.stats.scPits++;
@@ -518,8 +565,8 @@ function stepRace(R, dt) {
       const gap = Math.abs(progOf(R, a) - progOf(R, b));
       if (gap < 4.6 && Math.abs(a.lane - b.lane) < 0.5 && Math.abs(a.v - b.v) > 3.5) {
         const risky = (0.5 + a.spec.brave * 0.5) * (0.5 + b.spec.brave * 0.5);
-        if (R.rng() < 0.12 * risky) {
-          const dmg = 6 + R.rng() * 13;
+        if (R.rng() < 0.10 * risky) {
+          const dmg = 5 + R.rng() * 11;
           a.dmg += dmg; b.dmg += dmg * 0.6;
           a.dev=(a.dev||0)+dmg; b.dev=(b.dev||0)+dmg*0.6; a.devN=(a.devN||0)+1; b.devN=(b.devN||0)+1;
           a.v *= 0.86; b.v *= 0.9;
@@ -607,7 +654,12 @@ function pressRate(R, c, ahead) {
   const cp = c.spec.vmax * 0.62 + Math.sqrt(c.spec.mu) * 26;
   const ap = ahead.spec.vmax * 0.62 + Math.sqrt(ahead.spec.mu) * 26;
   const d = (cp / ap - 1) * 9;
-  return clamp(0.30 + d, 0, 1.9) * R.T.def.overtake * (0.5 + c.spec.brave * 0.9) * (ahead.dnf ? 6 : 1);
+  /* fresh rubber is worth more than grip alone on a narrow track: the car
+     that just stopped attacks the worn car in front (this is what makes a
+     two-stop a strategy and not just a tax) */
+  const fresh = clamp(ahead.wear - c.wear, 0, 0.50);
+  const outLap = (c.outLapT || 0) > 0 ? 0.16 : 0;
+  return clamp(0.30 + d + fresh * 1.25 + outLap, 0, 2.1) * R.T.def.overtake * (0.5 + c.spec.brave * 0.9) * (ahead.dnf ? 6 : 1);
 }
 
 function resolvePass(R, c) {

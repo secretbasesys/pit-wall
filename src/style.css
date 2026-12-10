@@ -230,13 +230,23 @@ h2.sec small { font-family: var(--fb); font-size: 10px; font-weight: 500; color:
 .opt.on i { color: rgba(248,241,222,.72); }
 
 .predict {
-  display: flex; align-items: center; gap: 10px; margin-top: 10px;
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px;
   border: 2px solid var(--ink); padding: 8px 10px;
   background: repeating-linear-gradient(135deg, rgba(27,23,18,.05) 0 6px, transparent 6px 12px);
 }
 .pBig { font-family: var(--fh); font-size: 15px; }
 .pBig b { font-family: var(--fn); font-size: 26px; color: var(--red); vertical-align: -3px; }
 .pSmall { font-size: 10px; color: var(--ink2); line-height: 1.35; }
+.pFuel {
+  flex: 1 1 100%; font-family: var(--fn); font-size: 9.6px; line-height: 1.35; color: var(--teal2);
+  border-top: 1px dashed rgba(29,95,119,.45); padding-top: 5px; margin-top: 1px;
+}
+.pFuel.bad { color: var(--red2); border-top-color: rgba(207,58,43,.5); }
+.fwBtn {
+  font-family: var(--fh); font-size: 10px; margin-left: 4px; padding: 2px 6px;
+  border: 1.5px solid var(--red); background: var(--red); color: var(--cream); cursor: pointer;
+}
+.rNotes .bar.fuelBar i { background: var(--teal); }
 
 /* ===== race ===== */
 .screen.race {
@@ -423,6 +433,7 @@ h2.sec small { font-family: var(--fb); font-size: 10px; font-weight: 500; color:
 .sRow2 { display: grid; grid-template-columns: 16px 1fr 30px; font-size: 10.5px; padding: 2px 0; border-bottom: 1px solid rgba(27,23,18,.08); }
 .sRow2.me { font-weight: 700; color: var(--red2); }
 .sRow2 i { font-style: normal; font-family: var(--fn); text-align: right; }
+.endStand { text-align: left; margin: 2px 12px 0; }
 
 /* ===== end ===== */
 .center { text-align: center; }

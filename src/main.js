@@ -91,7 +91,7 @@ function makeRivals(rng, season, playerDriver) {
   return teams.map((t, i) => ({
     teamId: t.id, team: t.name, carId: TEAMS.find(x => x.id === t.id).car,
     driver: shuffled[i % shuffled.length].id,
-    bonus: (season - 1) * 4 + rng() * 6,
+    bonus: (season - 1) * 0.8 + rng() * 6,
     startTyre: rng() < 0.45 ? 'S' : rng() < 0.8 ? 'M' : 'H'
   }));
 }
@@ -101,15 +101,29 @@ function makeRivalsStandings(run) {
   run.standings.__player = 0;
 }
 /* older saves keyed the table by driver id as well as by name, which listed
-   everybody twice and pushed the player's season position down */
+   everybody twice and pushed the player's season position down. rebuild it
+   from the field instead: exactly nine rivals and the player, nothing else */
 function sanitizeStandings(run) {
-  if (!run || !run.standings) return;
-  DRIVERS.forEach(d => { if (run.standings[d.id] != null) delete run.standings[d.id]; });
-  const nm = driverById(run.driver) ? driverById(run.driver).name : null;
-  if (nm && run.standings[nm] != null) {
-    run.standings.__player = (run.standings.__player || 0) + run.standings[nm];
-    delete run.standings[nm];
-  }
+  if (!run || !run.standings || !run.rivals) return;
+  const names = new Set(run.rivals.map(r => {
+    const d = driverById(r.driver);
+    return d ? d.name : r.driver;
+  }));
+  const myDriver = driverById(run.driver);
+  const myName = myDriver ? myDriver.name : null;
+  const next = { __player: run.standings.__player || 0 };
+  names.forEach(n => { next[n] = 0; });
+  Object.keys(run.standings).forEach(k => {
+    const v = run.standings[k] || 0;
+    if (k === '__player') return;
+    if (names.has(k)) { next[k] += v; return; }
+    if (myName && k === myName) { next.__player += v; return; }
+    const d = driverById(k);
+    if (d && d.name === myName) { next.__player += v; return; }
+    if (d && names.has(d.name)) { next[d.name] += v; return; }
+    /* a name that is no longer on the grid is dropped, not ranked */
+  });
+  run.standings = next;
 }
 function runPlayerDriver(run) { return run.driver || 'han'; }
 
@@ -132,7 +146,7 @@ function rivalPlans(run, track, laps) {
 }
 
 function rivalEntries(run, round) {
-  const base = 0.4 + round * 0.64 + (run.season - 1) * 1.95;
+  const base = 0.4 + round * 0.64 + (run.season - 1) * 0.5;
   return run.rivals.map((r, i) => {
     const ch = teamChassis(r.carId);
     const dr = driverById(r.driver);
@@ -198,6 +212,39 @@ function predictedGrid(run, track, setup) {
 }
 
 function fuelLoadFor(setup) { return setup.fuel === 'light' ? 0.62 : setup.fuel === 'full' ? 1.20 : 1.05; }
+/* the tank in laps of racing. Light is a sprint load: it covers part of a race,
+   so it only finishes behind a plan that puts fuel back in (2정지). Everything
+   here — the setup screen line, the warning and the start of the race — reads
+   this one function, so the promise on the screen is what the tank does. */
+function fuelPlan(setup, laps) {
+  const load = fuelLoadFor(setup);
+  const perRace = FUEL_RACE * setupMods(setup).fuel;
+  const frac = load / Math.max(0.05, perRace);
+  const stints = setup.pit === 'two' ? 3 : 1;
+  const need = setup.pit === 'two' ? 0.36 : 1;
+  return { load, perRace, frac, lapsRange: frac * laps, stints, need, ok: frac >= need };
+}
+/* a light tank only finishes behind the sprint plan; a no-stop or one-stop
+   car with a tank that cannot reach the flag is switched to a load that can,
+   so nobody loses a race to a tank they did not understand */
+function safeSetup(setup) {
+  const s = Object.assign({}, setup);
+  s.fix = null;
+  if (s.fuel === 'light' && s.pit === 'one') {
+    s.pit = 'two';
+    s.fix = { k: 'pit', to: 'two', why: '가벼운 연료에 맞춰 피트마다 보급하는 2정지로 출발합니다' };
+  }
+  if (s.pit !== 'two') {
+    const perRace = FUEL_RACE * setupMods(s).fuel;
+    if (fuelLoadFor(s) < perRace - 0.001) {
+      let to = perRace <= 1.10 ? 'mid' : 'full';
+      if (to === s.fuel) to = 'full';       // mid can still be short on a push engine
+      s.fix = { k: 'fuel', to, why: `보급이 없는 계획이라 연료를 ${to === 'mid' ? '표준' : '가득'}으로 채워 출발합니다` };
+      s.fuel = to;
+    }
+  }
+  return s;
+}
 /* how many radio calls each plan gets: a two-stop car has fresh tyres to
    spend on pushing, a no-stop car has to nurse one set all race */
 function callsFor(setup) {
@@ -361,6 +408,7 @@ function startRace(setup, opts) {
   const track = opts.track || trackById(run.tracks[run.round]);
   const T = buildTrack(track);
   const laps = opts.laps || lapsFor(track);
+  setup = safeSetup(setup);
   const seed = opts.seed != null ? (opts.seed >>> 0) : ((run.seed + run.round * 7919 + run.season * 131) >>> 0);
   const rng = mulberry32(seed);
   const weather = opts.weather || rollWeather(rng, track, laps);
@@ -392,6 +440,8 @@ function startRace(setup, opts) {
   R.lapPar = parLap;
   R.weatherPlan = weather;
   R.gp = !!APP.gpMode;
+  R.setupFix = setup.fix || null;
+  if (R.setupFix) R.radio.push({ lap: 1, text: R.setupFix.why });
   R.previewPos = predictedGrid(run, track, setup).pos;
   R.player.fuel = cfg.fuelLoad;
   R.player.fuelMax = cfg.fuelMax;
@@ -655,7 +705,7 @@ function seasonSummary() {
   sanitizeStandings(run);
   const order = Object.entries(run.standings).map(([k, v]) => ({ name: k === '__player' ? driverById(run.driver).name : k, pts: v, me: k === '__player' }));
   order.sort((a, b) => b.pts - a.pts);
-  const meIdx = order.findIndex(o => o.me) + 1;
+  const meIdx = Math.min(order.findIndex(o => o.me) + 1, order.length);
   const passed = run.points >= CUT[SEASON_RACES - 1];
   return { order, pos: meIdx, passed };
 }
@@ -684,7 +734,9 @@ function pushHall(rec) {
 /* what the next season asks of you */
 function nextSeasonLine(run) {
   const next = (run.season || 1) + 1;
-  return `시즌 ${next} — 상대 페이스 +${(2.2).toFixed(1)}, 계약선 ${CUT[SEASON_RACES - 1]}점. 남은 트로피 ★${APP.meta.trophies}로 차체·드라이버를 열 수 있습니다.`;
+  /* the field grows a little each season: (0.8 + 0.5) of rival bonus is about
+     0.4 m/s of top speed, so say that instead of an invented number */
+  return `시즌 ${next} — 상대 페이스 +0.5%, 계약선 ${CUT[SEASON_RACES - 1]}점. 남은 트로피 ★${APP.meta.trophies}로 차체·드라이버를 열 수 있습니다.`;
 }
 
 /* ---------- garage / unlocks ---------- */
@@ -774,6 +826,9 @@ function gpToday(d) {
       const m = GP_MODS[Math.floor(rng() * GP_MODS.length)];
       const keys = Object.keys(m.set);
       if (keys.some(k => used[k]) || mods.some(x => x.id === m.id)) continue;
+      /* a sprint load needs a stop that refuels: never pair it with no-stop */
+      if ((m.id === 'lightFuel' && mods.some(x => x.id === 'zeroPit')) ||
+        (m.id === 'zeroPit' && mods.some(x => x.id === 'lightFuel'))) continue;
       keys.forEach(k => used[k] = 1);
       mods.push(m);
       break;

@@ -77,6 +77,7 @@ const UI = {
       case 'pick-driver': APP.pickDriver = id; AUD.play('tap'); this.refreshSeason(); break;
       case 'season-go': this.startSeason(); break;
       case 'opt': this.setOpt(key, val); break;
+      case 'fix-fuel': this.fixFuel(); break;
       case 'mount': if (swapPart(b.dataset.slot, id)) { AUD.play('tap'); APP.setup = APP.setup; this.screenSetup(); } break;
       case 'race-start': this.startRaceScreen(); break;
       case 'speed': APP.speedMul = Number(val); AUD.play('tap'); RACEUI.sync(APP.race); break;
@@ -207,7 +208,7 @@ const UI = {
     AUD.play('ok');
     M.seasons++;
     saveMeta();
-    newSeason({ seed: APP.seedPick || Math.floor(Math.random() * 1e9), chassis: APP.pickChassis, driver: APP.pickDriver, season: 1 });
+    newSeason({ seed: APP.seedPick || Math.floor(Math.random() * 1e9), chassis: APP.pickChassis, driver: APP.pickDriver, season: M.seasons });
     APP.setup = null;
     this.screenSetup();
   },
@@ -247,6 +248,17 @@ const UI = {
       return `<div class="sRow"><div class="sLabel">${label}</div><div class="sOpts c${SETUP_DEF[k].length}">${opts}</div></div>`;
     }).join('');
     const pred = predictedGrid(run, track, st);
+    const fp = fuelPlan(st, laps);
+    /* what the crew will actually do at the start, so the line never promises
+       a fix the race does not make */
+    const fx = safeSetup(st);
+    const fixText = fx.fuel !== st.fuel
+      ? `${SETUP_LABEL.fuel[fx.fuel][0]} 연료로 채워 출발`
+      : (fx.pit !== st.pit ? '2정지로 맞춰 출발' : '연비 주행으로 완주');
+    const fuelLine = fp.ok
+      ? `연료 ${SETUP_LABEL.fuel[st.fuel][0]} ${fp.load.toFixed(2)} · ${fp.stints === 3 ? '피트마다 보급 · ' : ''}${Math.round(fp.frac * 100)}% 주행 가능`
+      : `연료 부족 — ${SETUP_LABEL.fuel[st.fuel][0]} ${fp.load.toFixed(2)}로는 ${Math.max(1, Math.floor(fp.lapsRange))}랩째 바닥 · ${fixText}`;
+    const fuelBad = !fp.ok;
     const straight = Math.round(T.straightFrac * 5);
     const cornerNeed = 5 - straight;
     const wearNeed = clamp(Math.round(track.wear * 3.4), 1, 5);
@@ -311,10 +323,12 @@ const UI = {
           <div class="garage">${gar}</div>
           <h2 class="sec">세팅 <small>레이스는 알아서 달립니다</small></h2>
           <div class="setup">${rows}</div>
-          ${(st.fuel === 'light' && st.pit !== 'two') ? '<p class="fuelWarn">가벼운 연료는 피트마다 보급하는 <b>2정지</b>에서만 끝까지 갑니다 — 이대로면 연료가 바닥납니다.</p>' : ''}
+          ${(st.fuel === 'light' && st.pit !== 'two') ? `<p class="fuelWarn">가벼운 연료는 피트마다 보급하는 <b>2정지</b>에서만 끝까지 갑니다 — 이대로 시작하면 <b>2정지로 맞춰 출발</b>합니다. <button class="fwBtn" data-act="fix-fuel">2정지로 맞추기</button></p>` : ''}
+          ${(st.fuel !== 'light' && !fp.ok) ? `<p class="fuelWarn">보급이 없는 계획에는 ${SETUP_LABEL.fuel[st.fuel][0]} 연료가 모자랍니다 — 이대로 시작하면 <b>${SETUP_LABEL.fuel[safeSetup(st).fuel][0]} 연료</b>로 채워 출발합니다.</p>` : ''}
           <div class="predict">
             <div class="pBig">페이스 <b>P${pred.pos}</b></div>
             <div class="pSmall">예상 랩 ${fmtTime(pred.lap)} · 최고 상대 ${fmtTime(pred.best)}<br>${pred.pos <= 3 ? '속도는 시상대권입니다' : pred.pos <= 6 ? '포인트권 속도입니다' : '전략으로 뒤집어야 합니다'}</div>
+            <div class="pFuel ${fuelBad ? 'bad' : ''}">${fuelLine}</div>
           </div>
         </div>
         <div class="foot">
@@ -336,6 +350,14 @@ const UI = {
        engine and fuel going back in at every stop */
     if (k === 'pit' && v === 'two') { APP.setup.tyre = 'S'; APP.setup.fuel = 'light'; APP.setup.engine = 'normal'; }
     AUD.play('tap');
+    this.screenSetup();
+  },
+  fixFuel() {
+    if (!APP.setup) return;
+    APP.setup.pit = 'two';
+    APP.setup.tyre = 'S';
+    APP.setup.engine = 'normal';
+    AUD.play('ok');
     this.screenSetup();
   },
 
@@ -397,6 +419,16 @@ const UI = {
           </div>
           <h2 class="sec">세팅 <small>고정된 항목은 바꿀 수 없습니다</small></h2>
           <div class="setup">${rows}</div>
+          ${(() => {
+            const fp = fuelPlan(st, gp.laps);
+            const fx = safeSetup(st);
+            const fuelMsg = fx.fuel !== st.fuel
+              ? `${SETUP_LABEL.fuel[fx.fuel][0]} 연료로 채워 출발`
+              : (fx.pit !== st.pit ? '2정지로 맞춰 출발' : '연비 주행으로 완주');
+            return `<div class="predict"><div class="pFuel ${fp.ok ? '' : 'bad'}">${fp.ok
+              ? `연료 ${SETUP_LABEL.fuel[st.fuel][0]} ${fp.load.toFixed(2)} · ${fp.stints === 3 ? '피트마다 보급 · ' : ''}${Math.round(fp.frac * 100)}% 주행 가능`
+              : `연료 부족 — ${SETUP_LABEL.fuel[st.fuel][0]} ${fp.load.toFixed(2)}로는 ${Math.max(1, Math.floor(fp.lapsRange))}랩째 바닥 · ${fuelMsg}`}</div></div>`;
+          })()}
         </div>
         <div class="foot">
           <button class="btn red big" data-act="gp-go">출발</button>
@@ -470,6 +502,8 @@ const UI = {
             <div class="bar"><i id="nTyreBar" style="width:100%"></i></div>
             <div><span>손상</span><b id="nDmg">—</b></div>
             <div class="bar dmgBar"><i id="nDmgBar" style="width:0%"></i></div>
+            <div><span>연료</span><b id="nFuel">—</b></div>
+            <div class="bar fuelBar"><i id="nFuelBar" style="width:100%"></i></div>
             <div><span>피트 계획</span><b id="nPlan">—</b></div>
           </div>
           <div class="rInfo">
@@ -707,7 +741,7 @@ const UI = {
     const run = APP.run;
     const sum = seasonSummary();
     const won1 = sum.pos === 1;
-    if (passed) { APP.meta.seasons = Math.max(APP.meta.seasons, run.season + 1); if (!APP.meta.achs.season) APP.meta.achs.season = 1; }
+    if (passed) { APP.meta.seasons = Math.max(APP.meta.seasons, run.season); if (!APP.meta.achs.season) APP.meta.achs.season = 1; }
     if (won1) APP.meta.achs.champ = 1;
     if (!run.history.some(h => h.dnf)) APP.meta.achs.nodnf = 1;
     const rec = seasonRecord(run, passed);
@@ -729,6 +763,11 @@ const UI = {
             <div><b>${run.points}</b><span>시즌 포인트</span></div>
             <div><b>${rec.wins} · ${rec.pods}</b><span>우승 · 포디움</span></div>
             <div><b>${rec.bestLap ? fmtTime(rec.bestLap) : '—'}</b><span>최고 랩</span></div>
+          </div>
+          <h2 class="sec">최종 순위 <small>10명 · 시즌 포인트</small></h2>
+          <div class="standings endStand">
+            ${sum.order.map((o, i) => `<div class="sRow2 ${o.me ? 'me' : ''}">
+              <span>${i + 1}</span><b>${esc(o.name)}</b><i>${o.pts}점</i></div>`).join('')}
           </div>
           <div class="endCard">
             <div class="ecRow"><span>시즌 ${run.season} · ${esc(driver.name)} · ${esc(chassis.name)}</span><b>${rec.races}레이스</b></div>
@@ -1087,8 +1126,31 @@ const RACEUI = {
       db.style.width = (dmgPct * 100) + '%';
       db.style.background = p.dmg >= DMG.danger ? PAL.red : p.dmg >= DMG.warn ? PAL.gold : PAL.teal;
       const planned = R.plan ? R.plan.laps.slice(R.plan.done) : [];
+      const pk = R.setup && R.setup.pit === 'two' ? '2정지' : R.setup && R.setup.pit === 'zero' ? '무피트' : '1정지';
       document.getElementById('nPlan').textContent = planned.length
-        ? '다음 피트 ' + planned[0] + '랩' : (p.pitCount ? '피트 완료' : '무피트');
+        ? pk + ' · 다음 ' + planned[0] + '랩' : pk + ' · 완료';
+      /* the fuel bar reads in laps, not tank percent: a light load that is
+         full to the brim still has to see the flag */
+      const nF = document.getElementById('nFuel');
+      if (nF) {
+        const range = fuelRangeLaps(R, p);
+        /* what the tank has to cover before it is filled again: the next
+           planned stop on a refueling plan, otherwise the flag */
+        let need = Math.max(0.5, R.laps - p.lap);
+        if (R.refuel && R.plan && R.plan.done < R.plan.laps.length) {
+          const toStop = R.plan.laps[R.plan.done] - p.lap;
+          need = Math.min(need, Math.max(0.5, toStop));
+        }
+        const pct = clamp(range / need, 0, 1);
+        const short = range < need - 0.05;
+        nF.textContent = p.pitT > 0 ? '보급 중' : range.toFixed(1) + '랩분' + (p.lean ? ' · 연비' : '') + (short ? ' · 부족' : '');
+        nF.className = (p.lean || short) ? 'bad' : range < need + 0.6 ? 'warn' : '';
+        const nb = document.getElementById('nFuelBar');
+        if (nb) {
+          nb.style.width = (pct * 100).toFixed(0) + '%';
+          nb.style.background = (p.lean || short) ? PAL.red : PAL.teal;
+        }
+      }
     }
     // calls
     const sh = strategyHint(R);

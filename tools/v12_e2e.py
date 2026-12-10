@@ -61,8 +61,22 @@ def run(p, W, H):
         chk(tag, "car bodies assigned", all(bodies) and set(bodies) <= {"low", "high", "wing", "stub"}, str(bodies))
         chk(tag, "several silhouettes per field", len(set(bodies)) >= 3, str(set(bodies)))
         chk(tag, "tower has positions", pg.evaluate("()=>[...document.querySelectorAll('#tower li')].every(li=>parseInt(li.innerText)>0)"))
-        pg.evaluate("""()=>{const R=APP.race;let n=0;APP.paused=true;while(R.phase!=='done'&&n<90000){stepRace(R,0.05);n++;}}""")
-        pg.wait_for_timeout(900)
+        # a DNF has no time breakdown, so re-race until a classified finish:
+        # this keeps the analysis checks meaningful instead of seed-lucky
+        for attempt in range(3):
+            pg.evaluate("""()=>{const R=APP.race;let n=0;APP.paused=true;while(R.phase!=='done'&&n<90000){stepRace(R,0.05);n++;}}""")
+            pg.wait_for_timeout(900)
+            if pg.evaluate("()=>!!(APP.pending && APP.pending.analysis)"):
+                break
+            nxt = pg.query_selector("[data-act='next-race']")
+            if not nxt:
+                break
+            nxt.click()
+            pg.wait_for_timeout(400)
+            if not pg.query_selector("[data-act='race-start']"):
+                break
+            pg.click("[data-act='race-start']")
+            pg.wait_for_timeout(800)
         # ---- result hierarchy
         chk(tag, "result hero", pg.query_selector(".resHero") is not None)
         chk(tag, "gap shown in hero", pg.evaluate(
