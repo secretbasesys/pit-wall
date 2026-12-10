@@ -1678,9 +1678,9 @@ function stepRace(R, dt) {
 
       // reliability + accumulated damage
       let failed = false;
-      if (R.rng() < c.spec.dnf * 0.045) failed = true;
+      if (R.rng() < c.spec.dnf * 0.057) failed = true;
       if (!failed && c.dmg > DMG.dnfFrom) {
-        const p = clamp((c.dmg - DMG.dnfFrom) / 44, 0, 0.55) * 0.18;
+        const p = clamp((c.dmg - DMG.dnfFrom) / 44, 0, 0.55) * 0.215;
         if (R.rng() < p) failed = true;
       }
       if (failed) {
@@ -1731,8 +1731,8 @@ function stepRace(R, dt) {
       const gap = Math.abs(progOf(R, a) - progOf(R, b));
       if (gap < 4.6 && Math.abs(a.lane - b.lane) < 0.5 && Math.abs(a.v - b.v) > 3.5) {
         const risky = (0.5 + a.spec.brave * 0.5) * (0.5 + b.spec.brave * 0.5);
-        if (R.rng() < 0.10 * risky) {
-          const dmg = 5 + R.rng() * 11;
+        if (R.rng() < 0.115 * risky) {
+          const dmg = 5 + R.rng() * 13;
           a.dmg += dmg; b.dmg += dmg * 0.6;
           a.dev=(a.dev||0)+dmg; b.dev=(b.dev||0)+dmg*0.6; a.devN=(a.devN||0)+1; b.devN=(b.devN||0)+1;
           a.v *= 0.86; b.v *= 0.9;
