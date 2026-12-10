@@ -77,16 +77,18 @@ const DRIVERS = [
 ];
 
 /* rivals: team, driver-id, base car */
+/* every team keeps one body shape for the whole season, so a pack of cars
+   reads as four different silhouettes and not ten copies of one */
 const TEAMS = [
-  { id: 'rosso', name: '로쏘 코르사', car: '시가', power: 60, aero: 50, chassis: 52 },
-  { id: 'berga', name: '베르가모', car: '쿠페', power: 56, aero: 56, chassis: 52 },
-  { id: 'high', name: '하이랜드', car: '쐐기', power: 54, aero: 62, chassis: 46 },
-  { id: 'kuro', name: '쿠로사와', car: '주니어', power: 50, aero: 58, chassis: 56 },
-  { id: 'atl', name: '애틀랜틱', car: '스톡', power: 62, aero: 42, chassis: 58 },
-  { id: 'monte', name: '몬테로사', car: '쿠페', power: 58, aero: 54, chassis: 54 },
-  { id: 'blue', name: '블루버드', car: '시가', power: 58, aero: 48, chassis: 50 },
-  { id: 'grana', name: '그라나다', car: '쐐기', power: 50, aero: 60, chassis: 48 },
-  { id: 'nord', name: '노르드 크라프트', car: '세단', power: 48, aero: 46, chassis: 62 }
+  { id: 'rosso', name: '로쏘 코르사', car: '시가', power: 60, aero: 50, chassis: 52, body: 'low' },
+  { id: 'berga', name: '베르가모', car: '쿠페', power: 56, aero: 56, chassis: 52, body: 'wing' },
+  { id: 'high', name: '하이랜드', car: '쐐기', power: 54, aero: 62, chassis: 46, body: 'high' },
+  { id: 'kuro', name: '쿠로사와', car: '주니어', power: 50, aero: 58, chassis: 56, body: 'stub' },
+  { id: 'atl', name: '애틀랜틱', car: '스톡', power: 62, aero: 42, chassis: 58, body: 'wing' },
+  { id: 'monte', name: '몬테로사', car: '쿠페', power: 58, aero: 54, chassis: 54, body: 'low' },
+  { id: 'blue', name: '블루버드', car: '시가', power: 58, aero: 48, chassis: 50, body: 'stub' },
+  { id: 'grana', name: '그라나다', car: '쐐기', power: 50, aero: 60, chassis: 48, body: 'high' },
+  { id: 'nord', name: '노르드 크라프트', car: '세단', power: 48, aero: 46, chassis: 62, body: 'wing' }
 ];
 
 /* parts: slot engine|tyre|aero|chassis ; mod keys: power aero chassis wear pit reliab fuel */
@@ -107,12 +109,14 @@ const PARTS = [
   { id: 'a3', slot: 'aero', name: '하이 다운포스', rar: 1, mod: { aero: 9, power: -3 }, trait: '코너 +, 직선 -' },
   { id: 'a4', slot: 'aero', name: '그라운드 이펙트', rar: 3, mod: { aero: 14, power: -2 }, trait: '전설 · 코너의 지배자' },
   { id: 'a5', slot: 'aero', name: '카나드 세트', rar: 2, mod: { aero: 7, chassis: -1 }, trait: '앞머리 고정' },
+  { id: 'a6', slot: 'aero', name: '저마모 에어로', rar: 2, mod: { aero: 3, wear: -0.11 }, trait: '공기를 흘려 타이어를 아낀다' },
   { id: 'c1', slot: 'chassis', name: '표준 프레임', rar: 0, mod: { chassis: 4 }, trait: '기본 섀시' },
   { id: 'c2', slot: 'chassis', name: '경량 튜브', rar: 1, mod: { chassis: -1, aero: 3, power: 2 }, trait: '가볍다' },
   { id: 'c3', slot: 'chassis', name: '강화 서스펜션', rar: 1, mod: { chassis: 8 }, trait: '노면 충격을 견딘다' },
   { id: 'c4', slot: 'chassis', name: '피트 크루 훈련', rar: 2, mod: { chassis: 3, pit: -1.8 }, trait: '피트 1.8초 단축' },
   { id: 'c5', slot: 'chassis', name: '브레이크 냉각', rar: 2, mod: { chassis: 5, aero: 2 }, trait: '제동 안정' },
-  { id: 'c6', slot: 'chassis', name: '흑철 프레임', rar: 3, mod: { chassis: 14, reliab: 0.3 }, trait: '전설 · 부서지지 않는다' }
+  { id: 'c6', slot: 'chassis', name: '흑철 프레임', rar: 3, mod: { chassis: 14, reliab: 0.3 }, trait: '전설 · 부서지지 않는다' },
+  { id: 'c7', slot: 'chassis', name: '연료 탱크 확장', rar: 2, mod: { chassis: 1, fuel: -0.10 }, trait: '연료를 아껴 적재 · 피트 없이 완주' }
 ];
 
 const TRACKS = [
@@ -184,14 +188,18 @@ const SETUP_LABEL = {
 const CAR_COLORS = ['#1d5f77', '#b2791a', '#4a6b3a', '#463c2e', '#9e2a1e', '#14465a', '#6d5f4b', '#cf3a2b', '#d99a2b'];
 
 /* sponsor contracts: sign one for the next race, get paid up front, bonus if the goal is met */
+/* sponsor contracts run for three races: an up-front cheque, a bonus each
+   race the goal is met, a completion bonus when two of the three land, and a
+   penalty to walk away early */
+const SPONSOR_TERM = 3;
 const SPONSORS = [
-  { id: 'penzan', name: '펜잔 오일', pay: 2200, goal: 'podium', bonus: 9000, pen: 0, line: '포디움(P3 이상)' },
-  { id: 'corsa', name: '코르사 타이어', pay: 1800, goal: 'points', bonus: 5200, pen: 0, line: '포인트권(P6 이상)' },
-  { id: 'veloce', name: '벨로체 모터', pay: 3600, goal: 'win', bonus: 14000, pen: 2500, line: '우승' },
-  { id: 'ferro', name: '페로 스틸', pay: 1500, goal: 'finish', bonus: 3200, pen: 0, line: '완주' },
-  { id: 'gulf', name: '걸프 드링크', pay: 900, goal: 'gain3', bonus: 6500, pen: 0, line: '그리드보다 3계단 상승' },
-  { id: 'nova', name: '아틀리에 노바', pay: 2600, goal: 'clean', bonus: 7000, pen: 1200, line: '손상 15 이하로 완주' },
-  { id: 'titan', name: '타이탄 공업', pay: 1200, goal: 'top8', bonus: 4000, pen: 0, line: 'P8 이상' }
+  { id: 'penzan', name: '펜잔 오일', pay: 2200, goal: 'podium', bonus: 4200, pen: 0, final: 6000, line: '포디움(P3 이상)' },
+  { id: 'corsa', name: '코르사 타이어', pay: 1800, goal: 'points', bonus: 2400, pen: 0, final: 3500, line: '포인트권(P6 이상)' },
+  { id: 'veloce', name: '벨로체 모터', pay: 3600, goal: 'win', bonus: 7000, pen: 2500, final: 9000, line: '우승' },
+  { id: 'ferro', name: '페로 스틸', pay: 1500, goal: 'finish', bonus: 1500, pen: 0, final: 2200, line: '완주' },
+  { id: 'gulf', name: '걸프 드링크', pay: 900, goal: 'gain3', bonus: 3200, pen: 0, final: 4500, line: '그리드보다 3계단 상승' },
+  { id: 'nova', name: '아틀리에 노바', pay: 2600, goal: 'clean', bonus: 3400, pen: 1200, final: 4800, line: '손상 15 이하로 완주' },
+  { id: 'titan', name: '타이탄 공업', pay: 1200, goal: 'top8', bonus: 1900, pen: 0, final: 2600, line: 'P8 이상' }
 ];
 const SPONSOR_GOAL = {
   podium: 'P3 이상', points: 'P6 이상', win: '우승', finish: '완주', gain3: '3계단 상승', clean: '손상 15 이하', top8: 'P8 이상'
@@ -269,6 +277,7 @@ const RADIO = {
   repair: ['정비 완료. 차가 살아났습니다.'],
   spin: ['스핀! 트랙을 벗어났습니다.', '미끄러졌습니다. 차를 되찾았습니다.'],
   mist: ['아껴야 합니다. 이 타이어로는 오래 못 갑니다.'],
+  choke: ['뒤에서 압박이 들어옵니다 — 라인을 지키세요.', '압박 속에서 브레이크가 늦었습니다!'],
   last: ['마지막 랩입니다. 전부 걸어야 합니다.'],
   fail: ['리타이어입니다... 차를 세웁니다.'],
   lead: ['선두입니다! 이대로 갑시다.']

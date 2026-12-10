@@ -1,0 +1,22 @@
+import sys, os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from pw import *
+with sync_playwright() as p:
+    b, pg = launch(p, 390, 844, 2)
+    errs=[]; pg.on("pageerror", lambda e: errs.append(str(e)[:200]))
+    open_game(pg); pg.wait_for_timeout(300)
+    pg.click("[data-act='new']"); pg.wait_for_timeout(200)
+    pg.click("[data-act='season-go']"); pg.wait_for_timeout(300)
+    pg.evaluate("""()=>{const r=APP.run; r.own=r.own.concat(['t3','a6','c7']); saveRun(); UI.screenSetup();}""")
+    pg.wait_for_timeout(300)
+    pg.screenshot(path=ROOT + "/shots/v12x_setup.png")
+    print(pg.evaluate("""()=>{const o=[...document.querySelectorAll(".opt[data-key='pit']")].map(e=>e.innerText.replace(/\\n/g,' '));return {pit:o, tags:[...document.querySelectorAll('.garTag')].length};}"""))
+    pg.evaluate("()=>{swapPart('aero','a6'); UI.screenSetup();}")
+    pg.wait_for_timeout(250)
+    print(pg.evaluate("""()=>{const b=document.querySelector(".opt[data-key='pit'][data-val='zero']");return {cls:b.className, txt:b.innerText.replace(/\\n/g,' ')};}"""))
+    pg.evaluate("()=>{swapPart('chassis','c7'); UI.screenSetup();}")
+    pg.wait_for_timeout(250)
+    print(pg.evaluate("""()=>{const b=document.querySelector(".opt[data-key='pit'][data-val='zero']");return {cls:b.className, txt:b.innerText.replace(/\\n/g,' ')};}"""))
+    pg.screenshot(path=ROOT + "/shots/v12x_setup_aero.png")
+    print("errs", errs[:3])
+    b.close()

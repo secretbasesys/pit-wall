@@ -32,7 +32,12 @@ function saveRun() { try { localStorage.setItem(RUN_KEY, APP.run ? JSON.stringif
 function loadRun() {
   try {
     const s = JSON.parse(localStorage.getItem(RUN_KEY) || 'null');
-    if (s && s.v === 1 && s.round < SEASON_RACES && !s.gp) return s;
+    if (s && s.v === 1 && s.round < SEASON_RACES && !s.gp) {
+      /* v1.1 saves: a sponsor signed for one race only */
+      if (s.sponsor && s.sponsorLeft == null) { s.sponsorLeft = 1; s.sponsorHits = 0; }
+      if (s.adapt === undefined) s.adapt = null;
+      return s;
+    }
   } catch (e) { }
   return null;
 }
@@ -66,7 +71,8 @@ function newSeason(opts) {
     own: ['e1', 't1', 'a1', 'c1'],
     rivals: makeRivals(rng, opts.season || 1, dr.id),
     standings: {}, history: [], tracks: list, trophies: 0,
-    setupMem: null, done: false, sponsor: null, sponsorDone: [], missed: 0, strikes: 0, gp: false
+    setupMem: null, done: false, sponsor: null, sponsorLeft: 0, sponsorHits: 0, sponsorDone: [],
+    adapt: null, missed: 0, strikes: 0, gp: false
   };
   makeRivalsStandings(run);
   APP.run = run;
@@ -122,6 +128,7 @@ function rivalEntries(run, round) {
     return {
       team: { name: r.team }, driver: dr,
       chassis: ch,
+      body: (TEAMS.find(t => t.id === r.teamId) || {}).body || 'low',
       bonus: base + r.bonus + (i % 3) * 0.6,
       startTyre: r.startTyre
     };
@@ -132,14 +139,22 @@ function playerSpecOf(run) {
   const ch = chassisById(run.chassis);
   const dr = driverById(run.driver);
   const parts = run.parts.map(partById).filter(Boolean);
-  return carSpec(ch, parts, dr);
+  const spec = carSpec(ch, parts, dr);
+  /* a driver who has just joined is still learning the car */
+  const ad = run.adapt;
+  if (ad && ad.left > 0 && ad.id === run.driver) {
+    spec.vmax *= 0.972; spec.mu *= 0.988; spec.cons *= 0.9;
+    spec.adapt = ad.left;
+  }
+  return spec;
 }
+function adaptRacesFor(d) { return (d.age >= 36 || d.cons >= 78) ? 1 : 2; }
 
 /* setups */
 function setupMods(setup, track) {
   const m = { vmax: 1, mu: 1, wear: 1, fuel: 1, label: {} };
   if (setup.engine === 'attack') { m.vmax *= 1.012; m.fuel *= 1.14; m.wear *= 1.35; }
-  if (setup.engine === 'save') { m.vmax *= 0.99; m.fuel *= 0.9; m.wear *= 0.8; }
+  if (setup.engine === 'save') { m.vmax *= 0.985; m.fuel *= 0.9; m.wear *= 0.88; }
   if (setup.aero === 'low') { m.vmax *= 1.022; m.mu *= 0.955; }
   if (setup.aero === 'high') { m.vmax *= 0.982; m.mu *= 1.055; }
   return m;
@@ -210,13 +225,24 @@ function swapPart(slot, id) {
   saveRun(); saveMeta();
   return true;
 }
-/* does the mounted car allow the no-stop plan? only with a durable compound */
-function zeroPitAllowed(run) {
+/* which mounted parts open the no-stop plan? three routes, so the garage
+   choice really forks: a durable compound, a low-drag aero package, or a big
+   tank that lets the car run lean the whole way */
+function zeroPitRoutes(run) {
   return guarded(run, () => {
-    const t = mountedPart(run, 'tyre');
-    return !!(t && (t.mod.wear || 0) <= -0.1);
-  });
+    const t = mountedPart(run, 'tyre'), a = mountedPart(run, 'aero'), c = mountedPart(run, 'chassis');
+    const out = [];
+    if (t && (t.mod.wear || 0) <= -0.1) out.push('내마모 타이어');
+    if (a && (a.mod.wear || 0) <= -0.1) out.push('저마모 에어로');
+    if (c && (c.mod.fuel || 0) <= -0.08) out.push('연료 탱크 확장');
+    if (!out.length) {
+      const sum = [t, a, c].reduce((s2, p) => s2 + ((p && p.mod.wear) || 0), 0);
+      if (sum <= -0.12) out.push('마모 부품 조합');
+    }
+    return out;
+  }) || [];
 }
+function zeroPitAllowed(run) { return zeroPitRoutes(run).length > 0; }
 function guarded(run, fn) { try { return fn(); } catch (e) { return false; } }
 
 /* ---------- driver market / sponsors ---------- */
@@ -237,6 +263,7 @@ function signDriver(id) {
   if (run.rivals.some(r => r.driver === id)) return false;
   run.money -= d.fee;
   run.driver = id;
+  run.adapt = { id: id, left: adaptRacesFor(d) };
   saveRun(); AUD.play('cash');
   return true;
 }
@@ -248,13 +275,40 @@ function sponsorOffers(run) {
   while (out.length < 2 && pool.length) out.push(pool.splice(Math.floor(rng() * pool.length), 1)[0]);
   return out;
 }
+/* the live sponsor contract: { sp, left, hits } */
+function sponsorState(run) {
+  if (!run || !run.sponsor) return null;
+  const sp = sponsorById(run.sponsor);
+  if (!sp) return null;
+  return { sp, left: run.sponsorLeft != null ? run.sponsorLeft : 1, hits: run.sponsorHits || 0, term: SPONSOR_TERM };
+}
+function sponsorQuitFee(sp) { return sp ? Math.round(sp.pay * 0.6) : 0; }
 function signSponsor(id) {
   const run = APP.run;
   const sp = sponsorById(id);
-  if (!sp || run.sponsor) return false;
+  if (!sp) return false;
+  const cur = sponsorState(run);
+  if (cur) {
+    const fee = sponsorQuitFee(cur.sp);
+    if (run.money + sp.pay < fee) return false;
+    run.money -= fee;
+  }
   run.sponsor = id;
+  run.sponsorLeft = SPONSOR_TERM;
+  run.sponsorHits = 0;
   run.money += sp.pay;
   run.sponsorDone = (run.sponsorDone || []).concat(sp.id);
+  saveRun(); AUD.play('cash');
+  return true;
+}
+function quitSponsor() {
+  const run = APP.run;
+  const cur = sponsorState(run);
+  if (!cur) return false;
+  const fee = sponsorQuitFee(cur.sp);
+  if (run.money < fee) return false;
+  run.money -= fee;
+  run.sponsor = null; run.sponsorLeft = 0; run.sponsorHits = 0;
   saveRun(); AUD.play('cash');
   return true;
 }
@@ -294,7 +348,8 @@ function startRace(setup, opts) {
   const weather = opts.weather || rollWeather(rng, track, laps);
   const spec = Object.assign({}, playerSpecOf(run));
   const sm0 = setupMods(setup);
-  spec.wearRate = spec.wearRate * sm0.wear;
+  // a no-stop plan means nursing the tyres all race long
+  spec.wearRate = spec.wearRate * sm0.wear * (setup.pit === 'zero' ? 0.97 : 1);
   const parLap = lapTime(T, spec.vmax * sm0.vmax, spec.mu * (T.def.corner || 1) * sm0.mu);
   const totalSim = parLap * laps + 40;
   const timeScale = clamp(totalSim / 72, 3, 14);
@@ -364,21 +419,30 @@ function analyzeRace(R) {
   const corner = T.def.corner || 1;
   const nLap = Math.min(me.laps.length, ref.laps.length);
   if (!nLap) return null;
-  /* chain decomposition: each factor is switched on one at a time */
+  /* chain decomposition: each factor is switched on one at a time.
+     the lap is modelled with the mean of its start and end state, so a stop
+     in the middle of the lap is not read as fresh tyres for the whole lap */
   function chain(c, L) {
     const dry = 'M';
+    const wear = ((L.wear0 != null ? L.wear0 : L.wear) + L.wear) / 2;
+    const dmg = ((L.dmg0 != null ? L.dmg0 : L.dmg) + L.dmg) / 2;
+    const fuelV = ((L.fuel0 != null ? L.fuel0 : L.fuel) + L.fuel) / 2;
     const base = lapTime(T, c.spec.vmax * (1 - 0.014), c.spec.mu * corner);
     const t1 = base; // fresh tyre reference
-    const wear = lapTime(T, c.spec.vmax * (1 - 0.014), c.spec.mu * corner * gripWear(L.wear));
-    const tyre = lapTime(T, c.spec.vmax * (1 - 0.014), c.spec.mu * corner * gripWear(L.wear) * gripOf(L.comp, L.wet, c.spec.wet));
-    const dmg = lapTime(T, c.spec.vmax * (1 - 0.014) * (1 - L.dmg / 700), c.spec.mu * corner * gripWear(L.wear) * gripOf(L.comp, L.wet, c.spec.wet) * (1 - L.dmg / 520));
+    const wearT = lapTime(T, c.spec.vmax * (1 - 0.014), c.spec.mu * corner * gripWear(wear));
+    const tyre = lapTime(T, c.spec.vmax * (1 - 0.014), c.spec.mu * corner * gripWear(wear) * gripOf(L.comp, L.wet, c.spec.wet));
+    const dmgT = lapTime(T, c.spec.vmax * (1 - 0.014) * (1 - dmg / 700), c.spec.mu * corner * gripWear(wear) * gripOf(L.comp, L.wet, c.spec.wet) * (1 - dmg / 520));
     const modeMul = L.mode === 'attack' ? 1.016 : L.mode === 'save' ? 0.982 : 1;
-    const mode = lapTime(T, c.spec.vmax * (1 - 0.014) * modeMul * (1 - L.dmg / 700), c.spec.mu * corner * gripWear(L.wear) * gripOf(L.comp, L.wet, c.spec.wet) * (1 - L.dmg / 520));
-    const fuelF = c.fuelMax > 0 ? clamp(L.fuel / c.fuelMax, 0, 1.2) : 1;
-    const fuel = lapTime(T, c.spec.vmax * (1 - 0.014 * fuelF) * modeMul * (1 - L.dmg / 700), c.spec.mu * corner * gripWear(L.wear) * gripOf(L.comp, L.wet, c.spec.wet) * (1 - L.dmg / 520));
-    return { base, wear, tyre, dmg, mode, fuel, dry };
+    const mode = lapTime(T, c.spec.vmax * (1 - 0.014) * modeMul * (1 - dmg / 700), c.spec.mu * corner * gripWear(wear) * gripOf(L.comp, L.wet, c.spec.wet) * (1 - dmg / 520));
+    const fuelF = c.fuelMax > 0 ? clamp(fuelV / c.fuelMax, 0, 1.2) : 1;
+    const fuel = lapTime(T, c.spec.vmax * (1 - 0.014 * fuelF) * modeMul * (1 - dmg / 700), c.spec.mu * corner * gripWear(wear) * gripOf(L.comp, L.wet, c.spec.wet) * (1 - dmg / 520));
+    return { base, wear: wearT, tyre, dmg: dmgT, mode, fuel, dry };
   }
-  let carBase = 0, dWear = 0, dTyre = 0, dDmg = 0, dMode = 0, dFuel = 0, dPit = 0, dRest = 0;
+  let carBase = 0, dWear = 0, dTyre = 0, dDmg = 0, dMode = 0, dFuel = 0, dPit = 0, dPitx = 0, dRest = 0;
+  /* measured on track while it happened: the free-air time the car's own
+     shadow spent, time stuck behind another car, held up by the safety car,
+     gained in a slipstream, lost in a mistake */
+  let dFree = 0, mTraf = 0, mVar = 0, mMist = 0;
   const lapInfo = [];
   for (let i = 0; i < nLap; i++) {
     const a = me.laps[i], b = ref.laps[i];
@@ -392,30 +456,57 @@ function analyzeRace(R) {
     dFuel += (ca.fuel - ca.mode) - (cb.fuel - cb.mode);
     const pa = a.pit || 0, pb = b.pit || 0;
     dPit += pa - pb;
-    const greenA = a.t - pa, greenB = b.t - pb;
-    dRest += (greenA - ca.fuel) - (greenB - cb.fuel);
+    dPitx += (a.pitx || 0) - (b.pitx || 0);
+    dFree += (a.ideal || 0) - (b.ideal || 0);
+    mTraf += (a.traf || 0) - (b.traf || 0);
+    mVar += ((a.sc || 0) + (a.draft || 0)) - ((b.sc || 0) + (b.draft || 0));
+    mMist += (a.mist || 0) - (b.mist || 0);
+    dRest += (a.t - pa) - (b.t - pb);
     lapInfo.push({ lap: i + 1, mine: a.t, ref: b.t });
   }
+  /* the six pace factors split the measured free-air difference: the model is
+     only trusted for the division, the measured shadow sets the total */
+  const pace = [carBase, dWear, dTyre, dDmg, dMode, dFuel];
+  const paceSum = pace.reduce((s2, v) => s2 + v, 0);
+  let k = 1;
+  if (Math.abs(paceSum) > 0.08) k = dFree / paceSum;
+  else { pace[0] += dFree - paceSum; k = 1; }
+  const paceRows = pace.map(v => v * k);
+  const trafficV = mTraf + mVar;
+  const mistakeV = mMist;
+  /* whatever the measured ledgers still miss */
+  const residMeasured = dRest - dFree - trafficV - mistakeV - dPitx;
   let gap;
   if (me.finished && ref.finished) gap = me.finishTime - ref.finishTime;
   else {
     const d = (me.lap * T.len + me.s) - (ref.lap * T.len + ref.s);
     gap = -d / 55;
   }
+  /* every second of the leftover is handed to one of the two named rows, in
+     proportion to what was actually measured — the rows always sum to gap */
+  const mag = Math.abs(trafficV) + Math.abs(mistakeV);
+  let trafficRow = trafficV, mistakeRow = mistakeV;
+  if (mag < 0.05) trafficRow += residMeasured;
+  else {
+    const w = Math.abs(trafficV) / mag;
+    trafficRow += residMeasured * w;
+    mistakeRow += residMeasured * (1 - w);
+  }
   const rows = [];
-  rows.push({ k: '차량·드라이버', v: carBase, hint: '차와 드라이버의 기본 속도 차' });
-  rows.push({ k: '세팅', v: 0, hint: '엔진·에어로 선택의 효과' });
-  rows.push({ k: '타이어 마모', v: dWear, hint: '타이어가 닳은 만큼 잃은 시간' });
-  rows.push({ k: '타이어·노면', v: dTyre, hint: '고른 컴파운드와 젖은 정도의 궁합' });
-  rows.push({ k: '손상', v: dDmg, hint: '접촉으로 상한 차' });
-  rows.push({ k: '작전', v: dMode, hint: '푸시·아껴라 사용' });
-  rows.push({ k: '연료', v: dFuel, hint: '연료 무게' });
-  rows.push({ k: '피트', v: dPit, hint: '피트 횟수와 정비 시간' });
-  rows.push({ k: '교통·실수', v: dRest, hint: '막힘, 미스, 세이프티카' });
+  rows.push({ k: '차량·세팅', v: paceRows[0], hint: '차와 세팅의 기본 속도 차' });
+  rows.push({ k: '타이어 마모', v: paceRows[1], hint: '타이어가 닳은 만큼 잃은 시간' });
+  rows.push({ k: '타이어·노면', v: paceRows[2], hint: '고른 컴파운드와 젖은 정도의 궁합' });
+  rows.push({ k: '손상', v: paceRows[3], hint: '접촉으로 상한 차' });
+  rows.push({ k: '작전', v: paceRows[4], hint: '푸시·아껴라 사용' });
+  rows.push({ k: '연료', v: paceRows[5], hint: '연료 무게·고갈' });
+  rows.push({ k: '피트', v: dPit + dPitx, hint: '피트 횟수·정비·재출발' });
+  rows.push({ k: '교통', v: trafficRow, hint: '막힘·드래프트·세이프티카' });
+  rows.push({ k: '실수', v: mistakeRow, hint: '압박·스핀·미스' });
   const sum = rows.reduce((s, r) => s + r.v, 0);
-  const resid = gap - sum;
-  rows[rows.length - 1].v += resid;
-  return { rows, gap, ref: ref.name, refPos: ref.pos, mePos: me.pos, laps: lapInfo, nLap };
+  rows[rows.length - 1].v += gap - sum;
+  const residShare = Math.abs(gap) > 0.05 ? Math.abs(residMeasured) / Math.abs(gap) : 0;
+  return { rows, gap, ref: ref.name, refPos: ref.pos, mePos: me.pos, laps: lapInfo, nLap,
+    resid: residMeasured, residShare, measured: { traf: mTraf, sc: mVar, mist: mMist } };
 }
 
 /* ---------- result & rewards ---------- */
@@ -447,15 +538,25 @@ function finishRunRound(R) {
   }
   // sponsor payout for the contract signed before this race
   let sponsorOut = null;
-  if (run.sponsor) {
-    const sp = sponsorById(run.sponsor);
-    if (sp) {
-      const ok = sponsorMet(sp, pos, R.gridPos || pos, res.dnf, res.dmg || 0);
-      const money = ok ? sp.bonus : -sp.pen;
-      run.money += money;
-      sponsorOut = { sp, ok, money };
+  const cur = sponsorState(run);
+  if (cur) {
+    const sp = cur.sp;
+    const ok = sponsorMet(sp, pos, R.gridPos || pos, res.dnf, res.dmg || 0);
+    const money = ok ? sp.bonus : -sp.pen;
+    run.money += money;
+    if (ok) run.sponsorHits = (run.sponsorHits || 0) + 1;
+    run.sponsorLeft = Math.max(0, cur.left - 1);
+    let final = 0, done = false;
+    if (run.sponsorLeft === 0) {
+      done = true;
+      if ((run.sponsorHits || 0) >= 2) { final = sp.final || Math.round(sp.bonus * 1.5); run.money += final; }
     }
-    run.sponsor = null;
+    sponsorOut = { sp, ok, money, final, done, left: run.sponsorLeft, hits: run.sponsorHits || 0, term: SPONSOR_TERM };
+    if (done) { run.sponsor = null; run.sponsorLeft = 0; run.sponsorHits = 0; }
+  }
+  if (run.adapt && run.adapt.left > 0) {
+    run.adapt.left--;
+    if (run.adapt.left <= 0) run.adapt = null;
   }
   run.money += prize;
   run.history.push({ track: track.id, pos, pts, dnf: res.dnf, time: res.time });

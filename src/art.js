@@ -147,6 +147,135 @@ function trackLayer(T, w, h, dpr) {
   return LAYER[key];
 }
 
+/* ---------- car silhouettes ----------
+   four bodies, fixed per team for the season. At map scale the difference has
+   to come from outlines: nose length, a rear wing or not, covered wheels. */
+const BODY = {
+  low: { nose: 0.30, tail: 0.60, wing: 0, cover: 0, front: 0.76, len: 1.00, noseY: 0.34 },
+  high: { nose: 0.52, tail: 0.74, wing: 1, cover: 0, front: 0.66, len: 1.00, noseY: 0.62 },
+  wing: { nose: 0.26, tail: 0.54, wing: 2, cover: 1, front: 0.90, len: 1.00, noseY: 0.30 },
+  stub: { nose: 0.46, tail: 0.82, wing: 1, cover: 2, front: 0.60, len: 0.86, noseY: 0.54 }
+};
+
+function roundRectPath(g, x, y, w, h, r) {
+  if (g.roundRect) { g.beginPath(); g.roundRect(x, y, w, h, r); return; }
+  g.beginPath();
+  g.moveTo(x + r, y); g.lineTo(x + w - r, y); g.quadraticCurveTo(x + w, y, x + w, y + r);
+  g.lineTo(x + w, y + h - r); g.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  g.lineTo(x + r, y + h); g.quadraticCurveTo(x, y + h, x, y + h - r);
+  g.lineTo(x, y + r); g.quadraticCurveTo(x, y, x + r, y);
+  g.closePath();
+}
+
+/* top-down car: x,y on the track, ang = heading, L length, W width (px) */
+function drawCarTop(g, x, y, ang, L, W, col, shape, isPlayer, halo) {
+  const s = BODY[shape] || BODY.low;
+  const hl = L * (s.len || 1) / 2, hw = W / 2;
+  const ink = halo ? 'rgba(248,241,222,0.85)' : '#1b1712';
+  const fillCol = halo ? 'rgba(248,241,222,0.85)' : col;
+  g.save();
+  g.translate(x, y);
+  g.rotate(ang);
+  // wheels
+  const wy = hw * 0.88, wx = hl * 0.56, ww = hl * 0.38, wh = hw * 0.44;
+  g.fillStyle = ink;
+  [[-wx, -wy], [wx, -wy], [-wx, wy], [wx, wy]].forEach(([px, py]) => {
+    roundRectPath(g, px - ww / 2, py - wh / 2, ww, wh, Math.min(1.4, wh / 2));
+    g.fill();
+  });
+  if (s.cover && !halo) {
+    g.fillStyle = 'rgba(248,241,222,0.45)';
+    [[-wx, -wy], [-wx, wy]].forEach(([px, py]) => {
+      roundRectPath(g, px - ww / 2, py - wh / 2, ww, wh * 1.02, 1.2);
+      g.fill();
+    });
+  }
+  // body: long tapering nose (low) or a blunt wide nose (high)
+  const noseW = hw * s.nose, tailW = hw * s.tail;
+  g.beginPath();
+  g.moveTo(hl, 0);
+  g.quadraticCurveTo(hl * 0.84, -noseW, hl * 0.24, -hw * 0.84);
+  g.lineTo(-hl * 0.56, -tailW);
+  g.quadraticCurveTo(-hl, -tailW * 0.94, -hl, -tailW * 0.42);
+  g.lineTo(-hl, tailW * 0.42);
+  g.quadraticCurveTo(-hl, tailW * 0.94, -hl * 0.56, tailW);
+  g.lineTo(hl * 0.24, hw * 0.84);
+  g.quadraticCurveTo(hl * 0.84, noseW, hl, 0);
+  g.closePath();
+  g.fillStyle = fillCol; g.fill();
+  g.lineWidth = Math.max(0.9, L * 0.05); g.strokeStyle = ink; g.stroke();
+  if (s.front > 0.8) {              // front wing plank
+    g.fillStyle = ink;
+    g.fillRect(hl * 0.80, -hw * 0.94, Math.max(1.2, L * 0.06), hw * 1.88);
+  }
+  if (s.wing) {                     // rear wing: ducktail or full plank
+    const tall = s.wing === 2;
+    g.fillStyle = ink;
+    g.fillRect(-hl * 0.96, -hw * (tall ? 1.02 : 0.88), Math.max(1.3, L * 0.08), hw * (tall ? 2.04 : 1.76));
+    if (!halo) {
+      g.fillStyle = col;
+      g.fillRect(-hl * 0.96, -hw * (tall ? 1.04 : 0.90), Math.max(0.7, L * 0.028), hw * (tall ? 2.08 : 1.80));
+    }
+  }
+  if (!halo) {                      // cockpit
+    g.fillStyle = isPlayer ? 'rgba(248,241,222,0.95)' : 'rgba(248,241,222,0.8)';
+    g.beginPath();
+    g.ellipse(hl * 0.04, 0, Math.max(0.8, L * 0.11), Math.max(0.6, hw * 0.27), 0, 0, 6.283);
+    g.fill();
+  }
+  g.restore();
+}
+
+/* side profile for the focus strip (nose on the right); the strip is dark,
+   so wheels and outline are drawn in paper cream */
+function drawCarSide(g, x, y, w, h, col, shape) {
+  const s = BODY[shape] || BODY.low;
+  const paper = '#efe6d2';
+  const by = y + h * 0.93;              // ground line
+  const r = h * 0.25;                   // wheel radius
+  const short = s.len < 0.95 ? 0.09 : 0;
+  const x0 = x + w * short;
+  const wc = [x0 + w * 0.20, x0 + w * (0.70 - short)];
+  // wheels: cream tyre wall, ink hub
+  wc.forEach(cx => {
+    g.fillStyle = paper;
+    g.beginPath(); g.arc(cx, by - r, r, 0, 6.283); g.fill();
+    g.fillStyle = '#1b1712';
+    g.beginPath(); g.arc(cx, by - r, r * 0.44, 0, 6.283); g.fill();
+  });
+  if (s.cover) {
+    g.fillStyle = paper;
+    wc.forEach(cx => { g.beginPath(); g.arc(cx, by - r, r * 0.98, Math.PI, 0); g.fill(); });
+  }
+  const noseTop = by - r * (1.15 + s.noseY * 1.30);
+  g.beginPath();
+  g.moveTo(x0 + w * 0.99, by - r * 0.86);
+  g.lineTo(x0 + w * 0.95, noseTop);
+  g.lineTo(x0 + w * 0.64, by - r * 1.80);
+  g.quadraticCurveTo(x0 + w * 0.52, by - r * 2.60, x0 + w * 0.40, by - r * 2.55);
+  g.quadraticCurveTo(x0 + w * 0.26, by - r * 2.40, x0 + w * 0.17, by - r * 1.70);
+  g.lineTo(x0 + w * 0.03, by - r * 1.25);
+  g.lineTo(x0 + w * 0.02, by - r * 0.78);
+  g.lineTo(x0 + w * 0.99, by - r * 0.78);
+  g.closePath();
+  g.fillStyle = col; g.fill();
+  g.lineWidth = 1.4; g.strokeStyle = paper; g.stroke();
+  if (s.wing) {
+    const wy2 = by - r * (s.wing === 2 ? 3.35 : 2.95);
+    g.fillStyle = paper;
+    g.fillRect(x0 + w * 0.02, wy2, w * (s.wing === 2 ? 0.30 : 0.24), Math.max(1.6, r * 0.30));
+    g.fillRect(x0 + w * 0.05, wy2, Math.max(1.4, r * 0.16), r * 1.2);
+  }
+  if (s.front > 0.8) {
+    g.fillStyle = paper;
+    g.fillRect(x0 + w * 0.90, by - r * 0.95, w * 0.07, Math.max(1.4, r * 0.22));
+  }
+  g.fillStyle = 'rgba(27,23,18,0.75)';
+  g.beginPath();
+  g.ellipse(x0 + w * 0.44, by - r * 2.30, w * 0.065, r * 0.36, 0, 0, 6.283);
+  g.fill();
+}
+
 /* main race drawing */
 function fitCanvas(cv, dpr) {
   const w = Math.max(2, cv.clientWidth), h = Math.max(2, cv.clientHeight);
@@ -219,31 +348,16 @@ function drawRace(cv, R, tNow, dpr) {
     const X = p.px(T.x[i]) + nx * off;
     const Y = p.py(T.y[i]) + ny * off;
     const col = c.isPlayer ? PAL.red : c.col;
-    const sprite = tinted(c.carImg, col, 120, 60);
     const ch = carW * 0.5;
+    const ang = Math.atan2(T.hy[i], T.hx[i]);
     // shadow
     g.save();
     g.globalAlpha = 0.22; g.fillStyle = PAL.ink;
-    g.beginPath(); g.ellipse(X, Y + ch * 0.52, carW * 0.42, ch * 0.20, 0, 0, 6.283); g.fill();
+    g.beginPath(); g.ellipse(X + 1, Y + ch * 0.30, carW * 0.44, ch * 0.34, ang, 0, 6.283); g.fill();
     g.restore();
-    if (sprite) {
-      g.save();
-      g.translate(X, Y);
-      g.scale(dir, 1);
-      // every car gets a cream halo: in a pack the silhouettes still separate
-      const halo = tinted(c.carImg, 'rgba(248,241,222,0.92)', 120, 60);
-      if (halo) {
-        const o = c.isPlayer ? 1.5 : 1.25;
-        g.drawImage(halo, -carW / 2 - o, -ch * 0.62 - o, carW + o * 2, ch * 1.24 + o * 2);
-      }
-      g.drawImage(sprite, -carW / 2, -ch * 0.62, carW, ch * 1.24);
-      g.restore();
-    }
-    // team colour fin so a bunch is a set of colours, not a black mass
-    g.save();
-    g.fillStyle = col;
-    g.fillRect(X - 1.2, Y + ch * 0.30, 2.4, carW * 0.16);
-    g.restore();
+    // cream halo: in a pack the silhouettes still separate from the road
+    drawCarTop(g, X, Y, ang, carW * 1.07, ch * 1.24 * 1.20, col, c.body, c.isPlayer, true);
+    drawCarTop(g, X, Y, ang, carW, ch * 1.24, col, c.body, c.isPlayer);
     const near = R.cars.some(o => o !== c && !o.dnf && Math.abs(progOf(R, o) - progOf(R, c)) < 30);
     if (near || c.isPlayer) badges.push({ c, X, Y, carW, col, nx, ny, rw, near });
     if (c.isPlayer) {
@@ -389,11 +503,12 @@ function drawFocus(cv, R, dpr) {
   const baseY = h * 0.60;
   // rival ahead (behind, smaller, faded)
   if (nearAhead) {
-    const s2 = tinted(nearAhead.carImg, 'rgba(248,241,222,0.38)', 120, 60);
-    if (s2) g.drawImage(s2, w * 0.56, baseY - carH * 0.72, carW * 0.78, carH * 0.78 * 0.62);
+    g.save();
+    g.globalAlpha = 0.5;
+    drawCarSide(g, w * 0.58, baseY - carH * 0.72, carW * 0.74, carH * 0.62, nearAhead.col, nearAhead.body);
+    g.restore();
   }
-  const s1 = tinted(me.carImg, PAL.red, 120, 60);
-  if (s1) g.drawImage(s1, w * 0.06, baseY - carH, carW, carH);
+  drawCarSide(g, w * 0.06, baseY - carH, carW, carH, PAL.red, me.body);
   // ground
   g.fillStyle = 'rgba(248,241,222,0.45)';
   g.fillRect(0, baseY + 1, w, 1);
@@ -455,6 +570,13 @@ function drawPosGraph(cv, hist, laps, dpr) {
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, w, h);
   g.fillStyle = 'rgba(27,23,18,0.06)'; g.fillRect(0, 0, w, h);
+  if (!hist || hist.length < 2) {   // no laps to plot: say so instead of an empty box
+    g.fillStyle = 'rgba(27,23,18,0.45)';
+    g.font = '700 10px PWNum, Oswald, sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText('랩별 순위 없음 — 완주하지 못했습니다', w / 2, h / 2);
+    return;
+  }
   const padL = 16, padR = 6, padT = 8, padB = 12;
   const iw = w - padL - padR, ih = h - padT - padB;
   const yFor = (p) => padT + (p - 1) / 9 * ih;

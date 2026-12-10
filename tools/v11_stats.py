@@ -60,7 +60,9 @@ JS = r"""
         comp: R.player.tyre.comp, pit: R.player.pitCount, wetPits: R.stats.wetPits });
       // rewards
       const offers = partOffers(mulberry32(9000 + s * 31 + r), run.round).filter(p => !(run.own||[]).includes(p.id));
-      if (offers.length && r < 7) applyPart(offers[0]);
+      // a competent manager picks the part that makes the car quicker
+      const score = (p) => ((p.mod.power||0) + (p.mod.aero||0) * 1.2 + (p.mod.chassis||0) * 0.4);
+      if (offers.length && r < 7) applyPart(offers.slice().sort((a,b)=>score(b)-score(a))[0]);
       // sponsor behaviour: always take the first offer (bot)
       const sp = sponsorOffers(run)[0];
       if (sp && !run.sponsor) signSponsor(sp.id);

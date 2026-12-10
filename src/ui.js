@@ -89,6 +89,7 @@ const UI = {
       case 'next-race': AUD.play('tap'); this.nextAfterResult(); break;
       case 'sign-driver': if (signDriver(id)) { this.renderResult(APP.pending); } else AUD.play('back'); break;
       case 'sign-sponsor': if (signSponsor(id)) { this.renderResult(APP.pending); } else AUD.play('back'); break;
+      case 'quit-sponsor': if (quitSponsor()) { this.renderResult(APP.pending); } else AUD.play('back'); break;
       case 'buy': this.buy(id); break;
       case 'end-next': AUD.play('tap'); APP.run = null; saveRun(); this.screenSeason(); break;
       case 'end-title': AUD.play('back'); APP.run = null; saveRun(); this.screenTitle(); break;
@@ -230,12 +231,16 @@ const UI = {
     const rows = [
       ['engine', '엔진'], ['tyre', '타이어'], ['aero', '에어로'], ['fuel', '연료'], ['pit', '피트']
     ].map(([k, label]) => {
+      const zeroRoutes = zeroPitRoutes(run);
       const opts = SETUP_DEF[k].map(v => {
         const on = st[k] === v;
         const L = SETUP_LABEL[k][v];
-        const lock = (k === 'pit' && v === 'zero' && !zeroPitAllowed(run));
+        const lock = (k === 'pit' && v === 'zero' && !zeroRoutes.length);
+        const sub = (k === 'pit' && v === 'zero')
+          ? (lock ? '부품 필요 — 내마모 타이어 · 저마모 에어로 · 연료 탱크' : '피트 없이 · ' + zeroRoutes[0])
+          : L[1];
         return `<button class="opt ${on ? 'on' : ''} ${lock ? 'off' : ''}" data-act="" data-key="${k}" data-val="${v}"
-          ${lock ? '' : `onclick="UI.setOpt('${k}','${v}')"`}><b>${lock ? '잠김' : L[0]}</b><i>${lock ? '내마모 타이어 부품 필요' : L[1]}</i></button>`;
+          ${lock ? '' : `onclick="UI.setOpt('${k}','${v}')"`}><b>${lock ? '잠금' : L[0]}</b><i>${sub}</i></button>`;
       }).join('');
       return `<div class="sRow"><div class="sLabel">${label}</div><div class="sOpts c${SETUP_DEF[k].length}">${opts}</div></div>`;
     }).join('');
@@ -246,14 +251,22 @@ const UI = {
     const ovNeed = clamp(Math.round(track.overtake * 3.2), 1, 5);
     const rainChance = track.rain;
     const dr = driverById(run.driver);
-    const sp = run.sponsor ? sponsorById(run.sponsor) : null;
+    const spSt = sponsorState(run);
+    const sp = spSt ? spSt.sp : null;
     const gar = ['engine', 'tyre', 'aero', 'chassis'].map(slot => {
       const own = ownedParts(run).filter(p => p.slot === slot);
       const cur = mountedPart(run, slot);
+      const badge = (p) => {
+        const m = p.mod || {};
+        if (slot === 'tyre' && (m.wear || 0) <= -0.1) return '<em class="garTag">무피트</em>';
+        if (slot === 'aero' && (m.wear || 0) <= -0.1) return '<em class="garTag">무피트</em>';
+        if (slot === 'chassis' && (m.fuel || 0) <= -0.08) return '<em class="garTag">무피트</em>';
+        return '';
+      };
       return `<div class="garRow">
         <div class="garName">${slotName(slot)}</div>
         <div class="garOpts">${own.map(p => `<button class="garOpt ${cur && cur.id === p.id ? 'on' : ''}" data-act="mount" data-slot="${slot}" data-id="${p.id}">
-          <b>${esc(p.name)}</b><i>${modText(p.mod)}</i></button>`).join('') || '<span class="dim small">보유 없음</span>'}</div>
+          <b>${esc(p.name)}${badge(p)}</b><i>${modText(p.mod)}</i></button>`).join('') || '<span class="dim small">보유 없음</span>'}</div>
       </div>`;
     }).join('');
     this.mount(`
@@ -284,7 +297,8 @@ const UI = {
             <div class="gBig">${tgt.met ? '계약선 확보' : tgt.impossible ? '계약선까지 ' + tgt.need + '점 · 사실상 불가능' : `이번 레이스 목표 <b>P${tgt.minPos}</b> 이상`}</div>
             <div class="gSmall">계약선 ${CUT[Math.min(run.round + 1, 7)]}점 · 현재 ${run.points}점 · ${tgt.met ? '이미 넘었습니다 — 더 벌어두세요' : tgt.need + '점 필요'}
               ${!tgt.met && grace ? `<br>남은 유예 ${grace}레이스 — 미달이면 상금 40% 삭감` : (!tgt.met ? `<br>미달이면 경고 ${(run.strikes || 0) + 1}회${(run.strikes || 0) >= 1 ? ' · 계약 종료' : ''}` : '')}</div>
-            ${sp ? `<div class="gSpon">스폰서 ${esc(sp.name)} · ${esc(sp.line)} 성공 시 +${won(sp.bonus)}</div>` : ''}
+            ${sp ? `<div class="gSpon">스폰서 ${esc(sp.name)} · ${esc(sp.line)} · ${run.sponsorLeft || 1}레이스 남음 · 성공 ${run.sponsorHits || 0}회 → +${won(sp.bonus)}</div>` : ''}
+            ${run.adapt && run.adapt.left > 0 ? `<div class="gAdapt">새 드라이버 적응 ${run.adapt.left}레이스 남음 — 페이스 −3%</div>` : ''}
           </div>
           <div class="wxStrip">
             <div class="wxHead"><b>${stageName(wx.wetNow)}</b><span>${radarNote(wx, 0)}</span></div>
@@ -492,14 +506,23 @@ const UI = {
     const rows = a ? a.rows.map(r => {
       const neg = r.v < 0;
       const w = Math.min(100, Math.abs(r.v) / mx * 100);
-      return `<div class="whyRow">
+      return `<div class="whyRow" title="${esc(r.hint || '')}">
         <span class="wk">${r.k}</span>
         <span class="wv ${neg ? 'good' : 'bad'}">${r.v >= 0 ? '+' : '−'}${Math.abs(r.v).toFixed(2)}초</span>
         <span class="wbar"><i class="${neg ? 'good' : 'bad'}" style="width:${w}%"></i></span>
       </div>`;
-    }).join('') : `<p class="dim small">리타이어 — 시간 분해가 없습니다.</p>`;
+    }).join('') : '';
     const rivalLabel = out.pos === 1 ? '2위와의 차이' : '우승자와의 차이';
-    const gapTxt = a ? `${a.gap >= 0 ? '+' : '−'}${Math.abs(a.gap).toFixed(2)}초` : '';
+    const gapAbs = a ? Math.abs(a.gap).toFixed(2) : '';
+    const gapSign = out.pos === 1 ? '−' : '+';
+    /* DNF: no time breakdown exists, so show what the race actually cost */
+    const dnfPanel = out.dnf ? `<div class="dnfWhy">
+        <div><b>L${out.res && out.res.dnf ? out.res.dnf.lap : '—'}</b><span>멈춘 랩</span></div>
+        <div><b>${Math.round((out.res && out.res.dmg) || 0)}</b><span>손상</span></div>
+        <div><b>${(out.res && out.res.pits) || 0}</b><span>피트</span></div>
+        <div><b>${out.pos || '—'}</b><span>분류 순위</span></div>
+      </div>
+      <p class="whynote">${esc(out.res && out.res.dnf ? (out.res.dnf.reason === '손상' ? '손상이 한계를 넘어 차가 멈췄습니다 — 접촉과 실수가 쌓인 결과입니다.' : out.res.dnf.reason === '기권' ? '레이스를 포기했습니다.' : '기계 고장으로 멈췄습니다 — 내구 부품으로 줄일 수 있습니다.') : '')}</p>` : '';
     const partRng = mulberry32((APP.race ? APP.race.seed : 1) + 999 + run.round);
     if (!APP.partOffers) APP.partOffers = partOffers(partRng, run.round).map(p => p.id);
     const offers = APP.partOffers.map(partById).filter(Boolean);
@@ -511,28 +534,46 @@ const UI = {
         <div class="pMods">${modText(p.mod)}</div>
         <div class="pTrait">${esc(p.trait)}</div>
       </button>`).join('');
-    const standings = Object.entries(run.standings).map(([k, v]) => ({ name: k === '__player' ? driverById(run.driver).name : k, pts: v, me: k === '__player' }))
-      .sort((x, y) => y.pts - x.pts).slice(0, 5);
+    const allStand = Object.entries(run.standings).map(([k, v]) => ({ name: k === '__player' ? driverById(run.driver).name : k, pts: v, me: k === '__player' }))
+      .sort((x, y) => y.pts - x.pts);
+    const meIdx = allStand.findIndex(x => x.me);
+    let standings = allStand.slice(0, 5);
+    if (meIdx >= 5) standings = allStand.slice(0, 4).concat([allStand[meIdx]]);
+    /* sponsor contract block: the live deal first, then the market */
+    const cur = sponsorState(run);
     const spOffers = sponsorOffers(run);
-    const spCards = run.sponsor ? '' : spOffers.map(sp => `
+    const spLive = cur ? `
+      <div class="spCard live">
+        <div class="spTop"><b>${esc(cur.sp.name)}</b><span>${cur.left}레이스 남음</span></div>
+        <div class="spGoal">매 레이스 ${esc(cur.sp.line)} → +${won(cur.sp.bonus)} · 성공 ${cur.hits}/${cur.term}회 · 2회 이상이면 완료 보너스 +${won(cur.sp.final || 0)}</div>
+        <div class="spTrack"><i style="width:${Math.min(100, cur.hits / 2 * 100)}%"></i><em>${cur.hits} / 2</em></div>
+        <button class="spQuit" data-act="quit-sponsor">중도 해지 · 위약금 ${won(sponsorQuitFee(cur.sp))}</button>
+      </div>` : '';
+    const spCards = spOffers.map(sp => `
       <button class="spCard" data-act="sign-sponsor" data-id="${sp.id}">
-        <div class="spTop"><b>${esc(sp.name)}</b><span>선금 ${won(sp.pay)}</span></div>
-        <div class="spGoal">${esc(sp.line)} 달성 시 <b>+${won(sp.bonus)}</b>${sp.pen ? ` · 미달 시 −${won(sp.pen)}` : ''}</div>
+        <div class="spTop"><b>${esc(sp.name)}</b><span>3레이스 · 선금 ${won(sp.pay)}</span></div>
+        <div class="spGoal">매 레이스 ${esc(sp.line)} 달성 시 <b>+${won(sp.bonus)}</b>${sp.pen ? ` · 미달 시 −${won(sp.pen)}` : ''} · 2회 성공 시 +${won(sp.final || 0)}</div>
+        ${cur ? `<div class="spSwitch">해지하고 서명 · 위약금 −${won(sponsorQuitFee(cur.sp))}</div>` : ''}
       </button>`).join('');
     const drOffers = driverOffers(run);
     const drCards = drOffers.map(d => `
       <button class="drCard ${run.money < d.fee ? 'off' : ''}" data-act="sign-driver" data-id="${d.id}">
         <img class="face sm" src="${IMG(d.img)}" alt="">
-        <div class="drMain"><b>${esc(d.name)}</b><i>속도 ${d.pace} · 비 ${d.wet} · 관리 ${d.smooth} · ${esc(d.trait)}</i></div>
+        <div class="drMain"><b>${esc(d.name)}</b><i>속도 ${d.pace} · 비 ${d.wet} · 관리 ${d.smooth} · ${esc(d.trait)}</i>
+          <em class="drAdapt">적응 ${adaptRacesFor(d)}레이스 · 그동안 페이스 −3%</em></div>
         <div class="drFee">${won(d.fee)}</div>
       </button>`).join('');
+    const tgtNow = targetFor(run);
     const cutText = out.cutNote
       ? (out.cutNote.early
-        ? `<b>계약선 미달</b> — 유예 기간이라 상금 ${won(out.cutNote.lost)}이 깎였습니다. 다음 레이스 P${targetFor(run).minPos} 이상 필요`
+        ? `<b>계약선 미달</b> — 유예 기간이라 상금 ${won(out.cutNote.lost)}이 깎였습니다. ${tgtNow.impossible ? `다음 레이스 최대 25점으로는 ${CUT[Math.min(run.round, 7)]}점까지 닿지 않습니다` : `다음 레이스 P${tgtNow.minPos} 이상 필요`}`
         : out.cutNote.strikes >= 2
           ? `<b>경고 2회</b> — 계약이 종료됩니다.`
           : `<b>경고 ${out.cutNote.strikes}회</b> — 다음 레이스도 미달이면 계약이 끝납니다. ${CUT[Math.min(run.round, 7)]}점 필요`)
       : `<b>계약선 통과</b> — ${run.points}점 / ${CUT[Math.min(run.round, 7)]}점${(run.strikes || 0) ? ' · 경고 초기화' : ''}`;
+    const cutNow = CUT[Math.min(run.round, 7)];
+    const cutMax = CUT[7] || 1;
+    const noteTxt = whyNote(a, out);
     this.mount(`
       <section class="screen pad">
         <header class="hd">
@@ -541,26 +582,30 @@ const UI = {
         </header>
         <div class="scroller">
           <div class="resHero">
-            <div class="resPos ${out.dnf ? 'dnf' : ''}"><small>${out.dnf ? 'RETIRED' : 'FINISH'}</small><b>${out.dnf ? '—' : 'P' + out.pos}</b></div>
+            <div class="resPos ${out.dnf ? 'dnf' : ''}"><small>${out.dnf ? 'RETIRED' : 'FINISH'}</small><b>${out.dnf ? 'L' + ((out.res && out.res.dnf && out.res.dnf.lap) || '—') : 'P' + out.pos}</b></div>
             <div class="resMeta">
-              <div class="rmBig">+${out.pts}<span>점</span></div>
-              <div class="rmSub">상금 ${won(out.prize)} · ★${out.trophies}</div>
-              <div class="rmCut">시즌 ${run.points}점 <span>/ 계약선 ${CUT[Math.min(run.round, 7)]}</span></div>
+              <div class="rmGap">${a ? `<b>${gapSign}${gapAbs}</b><span>초</span><i>· ${out.pos === 1 ? '2위와의 차' : '우승자와의 차'}</i>` : `<b>리타이어</b><i>· ${out.res && out.res.dnf ? esc(out.res.dnf.reason) : ''}</i>`}</div>
+              <div class="rmLine"><b>+${out.pts}점</b> · 상금 ${won(out.prize)} · ★${out.trophies}</div>
             </div>
           </div>
-          <div class="cutBar"><i style="width:${Math.min(100, run.points / Math.max(1, CUT[7]) * 100)}%"></i><b style="left:${CUT[Math.min(run.round, 7)] / Math.max(1, CUT[7]) * 100}%"></b></div>
+          <div class="cutWrap">
+            <div class="cutTop">
+              <span class="ctL">시즌 <b>${run.points}</b>점</span>
+              <span class="ctR ${run.points >= cutNow ? 'ok' : 'warn'}">계약선 <b>${cutNow}</b>점</span>
+            </div>
+            <div class="cutBar"><i style="width:${clamp(run.points / cutMax * 100, 0, 100)}%"></i><b style="left:${clamp(cutNow / cutMax * 100, 0, 100)}%"></b></div>
+          </div>
           <p class="cutLine">${cutText}</p>
-          ${out.dnf ? `<p class="whynote">${esc(out.res && out.res.dnf ? (out.res.dnf.reason === '손상' ? '손상이 한계를 넘어 차가 멈췄습니다.' : out.res.dnf.reason === '기권' ? '레이스를 포기했습니다.' : '기계 고장으로 멈췄습니다.') : '')}</p>` : ''}
-          ${out.sponsorOut ? `<p class="spLine ${out.sponsorOut.ok ? 'ok' : 'bad'}">스폰서 ${esc(out.sponsorOut.sp.name)} · ${esc(out.sponsorOut.sp.line)} ${out.sponsorOut.ok ? '달성' : '미달'} → ${out.sponsorOut.money >= 0 ? '+' : '−'}${won(Math.abs(out.sponsorOut.money))}</p>` : ''}
+          ${out.sponsorOut ? `<p class="spLine ${out.sponsorOut.ok ? 'ok' : 'bad'}">스폰서 ${esc(out.sponsorOut.sp.name)} · ${esc(out.sponsorOut.sp.line)} ${out.sponsorOut.ok ? '달성' : '미달'} → ${out.sponsorOut.money >= 0 ? '+' : '−'}${won(Math.abs(out.sponsorOut.money))}${out.sponsorOut.done ? (out.sponsorOut.final ? ` · 계약 완료 보너스 +${won(out.sponsorOut.final)}` : ' · 계약 종료') : ` · ${out.sponsorOut.left}레이스 남음`}</p>` : ''}
           <canvas class="posGraph" id="posGraph"></canvas>
-          <h2 class="sec">왜 이렇게 됐나 <small>${rivalLabel} ${gapTxt}</small></h2>
-          <div class="why">${rows}</div>
-          <p class="whynote">${whyNote(a, out)}</p>
+          <h2 class="sec">왜 이렇게 됐나 <small>${out.dnf ? '리타이어' : rivalLabel + ' ' + gapSign + gapAbs + '초'}</small></h2>
+          ${a ? `<div class="why">${rows}</div>` : dnfPanel}
+          ${noteTxt ? `<p class="whynote">${noteTxt}</p>` : ''}
           <h2 class="sec">부품 3택 1 <small>${APP.pickedPart ? '장착 완료 — 다음 레이스부터' : '하나를 골라 차에 답니다'}</small></h2>
           <div class="partList">${partCards}</div>
-          ${spCards ? `<h2 class="sec">스폰서 계약 <small>다음 레이스에 적용 · 선금 즉시 입금</small></h2>
-            <div class="spList">${spCards}</div>` : `<div class="spNow">스폰서 계약 진행 중 — 다음 레이스에 적용됩니다</div>`}
-          ${drCards ? `<h2 class="sec">드라이버 시장 <small>보유 ${won(run.money)} · 영입하면 다음 레이스부터</small></h2>
+          <h2 class="sec">스폰서 계약 <small>3레이스 · 선금 즉시 입금</small></h2>
+          <div class="spList">${spLive}${spCards || (cur ? '' : '<p class="spNow">이번 시즌 남은 스폰서가 없습니다.</p>')}</div>
+          ${drCards ? `<h2 class="sec">드라이버 시장 <small>보유 ${won(run.money)} · 교체하면 적응 기간</small></h2>
             <div class="drList">${drCards}</div>` : ''}
           <div class="standings">
             <h3>시즌 순위</h3>
@@ -581,7 +626,7 @@ const UI = {
     if (!hist.length) hist.push(out.pos);
     drawPosGraph(cv, hist, Math.max(hist.length, 2), dpr);
     APP.pending = out;
-    if (APP.newAch) { setTimeout(() => { RACEUI.achToast(APP.newAch); APP.newAch = null; }, 400); }
+    if (APP.newAch) { const id = APP.newAch; APP.newAch = null; setTimeout(() => { RACEUI.achToast(id); }, 350); }
   },
   takePart(id) {
     if (APP.pickedPart) return;
@@ -619,7 +664,7 @@ const UI = {
         </header>
         <div class="scroller">
           <div class="resHero">
-            <div class="resPos ${out.dnf ? 'dnf' : ''}"><small>${out.dnf ? 'RETIRED' : 'FINISH'}</small><b>${out.dnf ? '—' : 'P' + out.pos}</b></div>
+            <div class="resPos ${out.dnf ? 'dnf' : ''}"><small>${out.dnf ? 'RETIRED' : 'FINISH'}</small><b>${out.dnf ? 'L' + ((out.res && out.res.dnf && out.res.dnf.lap) || '—') : 'P' + out.pos}</b></div>
             <div class="resMeta">
               <div class="rmBig">${out.time != null ? fmtTime(out.time) : '—'}</div>
               <div class="rmSub">${out.record ? '오늘의 최고 기록 갱신!' : '오늘 최고 ' + fmtTime(out.best)}</div>
@@ -796,11 +841,22 @@ function fmtWx(R) {
 }
 function whyNote(a, out) {
   if (!a) return '';
-  if (out && out.dnf) return '리타이어입니다. 포인트를 얻지 못했습니다 — 다음 레이스에서 만회해야 합니다.';
+  if (out && out.dnf) return '';
   const worst = a.rows.slice().sort((x, y) => y.v - x.v)[0];
   if (!worst) return '';
   if (worst.v <= 0.4) return '모든 항목에서 밀리지 않았습니다. 세팅이 트랙에 맞았습니다.';
-  return `가장 큰 손실은 ${worst.k}(${worst.v.toFixed(1)}초). 다음 레이스에서 이 항목을 줄여야 합니다.`;
+  const tips = {
+    '차량·세팅': '더 빠른 차체나 세팅이 필요합니다',
+    '타이어 마모': '피트를 앞당기거나 마모가 적은 부품을 끼우세요',
+    '타이어·노면': '이 노면에 맞는 컴파운드를 고르세요',
+    '손상': '접촉을 줄이거나 정비를 위해 피트를 부르세요',
+    '작전': '푸시와 아껴라를 더 과감하게 쓰세요',
+    '연료': '연료를 줄이거나 연료를 아끼는 부품을 쓰세요',
+    '피트': '정지 횟수를 줄이거나 피트 크루를 훈련하세요',
+    '교통': '막힌 흐름을 피해 피트 타이밍을 바꿔 보세요',
+    '실수': '압박을 받을 때 아껴라로 타이어를 지키세요'
+  };
+  return `가장 큰 손실은 ${worst.k}(${worst.v.toFixed(1)}초) — ${tips[worst.k] || '다음 레이스에서 이 항목을 줄여야 합니다'}.`;
 }
 
 /* preview weather for the setup screen (same seed as the race) */
@@ -1034,12 +1090,18 @@ const RACEUI = {
   achToast(id) {
     const a = ACHS.find(x => x.id === id);
     if (!a) return;
+    /* inline at the top of the page, so it never covers the standings */
+    const host = document.querySelector('#stage .scroller');
+    if (!host) return;
     const d = document.createElement('div');
-    d.className = 'achToast';
-    d.innerHTML = `<b>업적 달성</b>${esc(a.name)}`;
-    document.body.appendChild(d);
+    d.className = 'achBanner';
+    d.innerHTML = `<b>업적 달성</b><span>${esc(a.name)}</span>`;
+    host.insertBefore(d, host.firstChild);
     setTimeout(() => d.classList.add('on'), 30);
-    setTimeout(() => { d.classList.remove('on'); setTimeout(() => d.remove(), 500); }, 2400);
+    setTimeout(() => {
+      d.classList.add('out');
+      setTimeout(() => d.remove(), 420);
+    }, 2600);
   }
 };
 

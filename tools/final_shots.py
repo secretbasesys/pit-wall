@@ -65,8 +65,17 @@ with sync_playwright() as p:
     pg.evaluate("()=>{document.querySelector('.scroller').scrollTop = 1500;}")
     pg.wait_for_timeout(300)
     shot(pg, "8_result_choices")
+    # a retirement: no time breakdown, the DNF panel instead
     pg.click("[data-act='next-race']"); pg.wait_for_timeout(450)
-    pg.click("[data-act='title']"); pg.wait_for_timeout(400)
+    pg.click("[data-act='race-start']"); pg.wait_for_timeout(700)
+    pg.evaluate("""()=>{const R=APP.race;let n=0;while(n<900&&!R.player.dnf){stepRace(R,0.05);n++;}
+      R.player.dnf={lap:R.player.lap||3,reason:'손상'};R.player.dmg=41;stepRace(R,0.05);}""")
+    pg.wait_for_timeout(1400)
+    shot(pg, "13_result_dnf")
+    pg.evaluate("()=>{document.querySelector('.scroller').scrollTop = 260;}")
+    pg.wait_for_timeout(300)
+    shot(pg, "14_result_dnf_scroll")
+    pg.evaluate("()=>{APP.run=null;UI.screenTitle();}"); pg.wait_for_timeout(500)
     pg.click("[data-act='gp']"); pg.wait_for_timeout(400)
     shot(pg, "9_daily_gp")
     errs1 = list(errs)

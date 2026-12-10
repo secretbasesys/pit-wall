@@ -352,9 +352,40 @@ h2.sec small { font-family: var(--fb); font-size: 10px; font-weight: 500; color:
 .rmBig span { font-family: var(--fh); font-size: 12px; color: var(--ink2); margin-left: 3px; }
 .rmSub { font-size: 11px; color: var(--ink2); }
 .rmCut { font-family: var(--fn); font-size: 10.5px; color: var(--ink3); letter-spacing: .03em; }
-.cutBar { position: relative; height: 9px; background: rgba(27,23,18,.14); margin: 7px 0 4px; }
-.cutBar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--red); }
-.cutBar b { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--ink); }
+.rmGap { display: flex; align-items: baseline; gap: 3px; font-family: var(--fh); color: var(--ink); }
+.rmGap b { font-family: var(--fn); font-size: 27px; line-height: 1; color: var(--ink); letter-spacing: -.01em; }
+.rmGap span { font-size: 11px; color: var(--ink2); }
+.rmGap i { font-style: normal; font-size: 9.5px; letter-spacing: .02em; color: var(--ink3); margin-left: 5px; }
+.rmLine { font-size: 11px; color: var(--ink2); margin-top: 3px; }
+.rmLine b { font-family: var(--fh); font-weight: 400; color: var(--red); font-size: 12px; }
+.cutWrap { margin: 8px 0 2px; }
+.cutTop { display: flex; justify-content: space-between; font-family: var(--fh); font-size: 10.5px; color: var(--ink2); margin-bottom: 3px; }
+.cutTop b { font-family: var(--fn); font-size: 13px; color: var(--ink); }
+.cutTop .ctR.warn b { color: var(--red); }
+.cutTop .ctR.ok b { color: var(--teal); }
+.cutBar { position: relative; height: 8px; background: rgba(27,23,18,.14); }
+.cutBar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--red); opacity: .85; }
+.cutBar b { position: absolute; top: -4px; bottom: -4px; width: 3px; margin-left: -1px; background: var(--gold); border: 1px solid var(--ink); }
+.dnfWhy { display: flex; gap: 5px; margin-top: 2px; }
+.dnfWhy > div { flex: 1; border: 1.5px solid var(--ink); padding: 5px 2px; text-align: center; }
+.dnfWhy b { display: block; font-family: var(--fn); font-size: 15px; line-height: 1.1; }
+.dnfWhy span { font-size: 8px; color: var(--ink3); letter-spacing: .02em; }
+.spCard.live { border-color: var(--gold); background: rgba(217,154,43,.10); }
+.spTrack { position: relative; height: 6px; background: rgba(27,23,18,.14); margin-top: 5px; }
+.spTrack i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--gold); }
+.spTrack em { position: absolute; right: 0; top: -13px; font-style: normal; font-family: var(--fn); font-size: 9px; color: var(--ink3); }
+.spQuit { display: block; width: 100%; margin-top: 6px; text-align: left; font-family: var(--fb); font-size: 9.5px; color: var(--red2); background: transparent; border: 1px dashed var(--red2); padding: 4px 6px; cursor: pointer; }
+.spSwitch { margin-top: 3px; font-size: 9px; color: var(--red2); }
+.drAdapt { display: block; font-style: normal; font-size: 9px; color: var(--gold2); margin-top: 1px; }
+.achBanner {
+  display: flex; align-items: center; gap: 8px; background: var(--gold); border: 2px solid var(--ink);
+  padding: 5px 9px; margin-bottom: 8px; overflow: hidden; max-height: 0; opacity: 0;
+  transition: max-height .28s ease, opacity .28s ease, margin .28s ease;
+}
+.achBanner b { font-family: var(--fn); font-size: 8.5px; letter-spacing: .18em; }
+.achBanner span { font-family: var(--fh); font-size: 12.5px; }
+.achBanner.on { max-height: 40px; opacity: 1; }
+.achBanner.out { max-height: 0; opacity: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; border-width: 0; }
 .posGraph { width: 100%; height: 110px; display: block; margin: 4px 0 2px; border: 1.5px solid var(--ink); }
 .why { display: flex; flex-direction: column; gap: 3px; }
 .whyRow { display: grid; grid-template-columns: 78px 62px 1fr; gap: 5px; align-items: center; font-size: 10.5px; }
@@ -444,6 +475,8 @@ h2.sec small { font-family: var(--fb); font-size: 10px; font-weight: 500; color:
 .gBig { font-family: var(--fh); font-size: 13px; line-height: 1.2; }
 .gBig b { font-family: var(--fn); font-size: 16px; color: var(--red); }
 .gSmall { font-size: 9.5px; color: var(--ink2); line-height: 1.4; margin-top: 2px; }
+.gAdapt { margin-top: 4px; font-family: var(--fn); font-size: 9.5px; letter-spacing: .03em; color: var(--red2); border-top: 1px dashed rgba(27,23,18,.3); padding-top: 3px; }
+.garTag { font-style: normal; font-family: var(--fn); font-size: 8px; letter-spacing: .04em; background: var(--gold); color: var(--ink); padding: 1px 3px; margin-left: 4px; vertical-align: 1px; }
 .gSpon { margin-top: 4px; font-family: var(--fn); font-size: 9.5px; letter-spacing: .03em; color: var(--teal2); border-top: 1px dashed rgba(27,23,18,.3); padding-top: 3px; }
 
 .wxStrip { margin-top: 8px; border: 1.5px solid rgba(27,23,18,.5); padding: 5px 7px; background: rgba(255,255,255,.25); }
@@ -510,7 +543,7 @@ h2.sec small { font-family: var(--fb); font-size: 10px; font-weight: 500; color:
 .tower li.wn .tg { color: var(--gold2); }
 .tower li.dgr .tg { color: var(--red2); font-weight: 700; }
 
-.cutLine { font-size: 10px; color: var(--ink2); line-height: 1.4; margin: 2px 0 4px; }
+.cutLine { font-size: 10px; color: var(--ink2); line-height: 1.45; margin: 7px 0 4px; padding-top: 5px; border-top: 1px solid rgba(27,23,18,.18); }
 .cutLine b { font-family: var(--fh); font-weight: 400; }
 .spLine { font-size: 10.5px; line-height: 1.4; margin: 4px 0; padding: 5px 8px; background: rgba(27,23,18,.06); border-left: 3px solid var(--ink); }
 .spLine.ok { border-color: var(--teal); color: var(--teal2); }

@@ -61,11 +61,11 @@ function forecastWet(W, fromLap, lapT, n) {
 
 function carSpec(chassis, parts, driver) {
   let power = chassis.power, aero = chassis.aero, chas = chassis.chassis;
-  let wearAdd = 0, pitAdd = 0, reliabMul = 1, wetAdd = 0;
+  let wearAdd = 0, pitAdd = 0, reliabMul = 1, wetAdd = 0, fuelAdd = 0;
   (parts || []).forEach(p => {
     const m = p.mod || {};
     power += m.power || 0; aero += m.aero || 0; chas += m.chassis || 0;
-    wearAdd += m.wear || 0; pitAdd += m.pit || 0;
+    wearAdd += m.wear || 0; pitAdd += m.pit || 0; fuelAdd += m.fuel || 0;
     if (m.reliab) reliabMul *= (1 - m.reliab);
     if (p.id === 't4') wetAdd = 0.08;
   });
@@ -76,7 +76,7 @@ function carSpec(chassis, parts, driver) {
   const pitTime = clamp(17 + pitAdd, 11, 24);
   const dnf = clamp((0.055 - (chas - 50) * 0.0009) * reliabMul - (dr.id === 'park' ? 0.012 : 0), 0.006, 0.10);
   return {
-    power, aero, chas, vmax, mu, wearRate, pitTime, dnf,
+    power, aero, chas, vmax, mu, wearRate, pitTime, dnf, fuelMod: fuelAdd,
     wet: dr.wet / 100 + wetAdd, brave: dr.brave / 100, cons: dr.cons / 100, smooth: dr.smooth / 100
   };
 }
@@ -96,7 +96,8 @@ function createRace(cfg) {
       mode: 'normal', modeT: 0, pitCount: 0, pitT: 0, pitRequest: false,
       press: 0, passT: 0, passTarget: null, dnf: null, finished: false, finishTime: 0,
       laps: [], lastLapT: 0, lapStart: 0, prevPos: 0, prog: 0, slot: 0,
-      repairs: 0, warn: 0, spinT: 0
+      repairs: 0, warn: 0, spinT: 0, mistT: 0,
+      acc: { traf: 0, sc: 0, draft: 0, mist: 0, pit: 0, ideal: 0 }
     }, o));
   }
 
@@ -104,7 +105,8 @@ function createRace(cfg) {
   const pEntry = cfg.playerEntry;
   push({
     id: 'P', isPlayer: true, name: pEntry.driver.name, team: pEntry.teamName, num: 1,
-    img: pEntry.driver.img, carImg: pEntry.chassis.img, spec: playerSpec, col: PAL.red,
+    img: pEntry.driver.img, carImg: pEntry.chassis.img, body: pEntry.chassis.body || 'low',
+    spec: playerSpec, col: PAL.red,
     tyre: { comp: cfg.setup.tyre, wear: 0 }, fuel: cfg.fuelLoad
   });
 
@@ -116,7 +118,8 @@ function createRace(cfg) {
     sp.mu += r.bonus * 0.006;
     push({
       id: 'R' + i, isPlayer: false, name: r.driver.name, team: r.team.name, num: 2 + i,
-      img: r.driver.img, carImg: r.chassis.img, spec: sp, col: CAR_COLORS[i % CAR_COLORS.length],
+      img: r.driver.img, carImg: r.chassis.img, body: r.body || 'low',
+      spec: sp, col: CAR_COLORS[i % CAR_COLORS.length],
       tyre: { comp: r.startTyre, wear: 0 }, fuel: 1.0,
       rivalIdx: i
     });
@@ -125,7 +128,7 @@ function createRace(cfg) {
   // starting grid: player starts from a drawn slot
   const order = cars.slice();
   shuffle(order, rng);
-  order.forEach((c, i) => { c.slot = i; c.s = -i * 20; c.prog = c.s; });
+  order.forEach((c, i) => { c.slot = i; c.s = -i * 20; c.prog = c.s; c.startOff = i * 20; });
   // fuel weight baseline
   cars.forEach(c => { c.fuelMax = c.isPlayer ? cfg.fuelMax : 1; });
 
@@ -159,6 +162,7 @@ function createRace(cfg) {
     c.tyre.comp = plan.comp;
     c.tyre.wear = 0; c.wear = 0;
   });
+  updateOrder(state);
   return state;
 }
 
@@ -180,6 +184,20 @@ function carVmax(c, idx) {
   if (c.mode === 'save') v *= 0.982;
   if (c.fuel <= 0) v *= 0.72;
   return v;
+}
+
+/* the fastest a car may go right here once braking for the next 150 m is
+   taken into account — the single place the race and the analysis share */
+function targetSpeed(T, s0, mu, vmax) {
+  let vt = vmax;
+  const baseIdx = idxOf(T, s0);
+  for (let d = 0; d <= 150; d += 10) {
+    const i2 = (baseIdx + Math.round(d / T.ds)) % T.n;
+    const lim = Math.min(vmax, Math.sqrt(mu) * T.vbase[i2]);
+    const allow = Math.sqrt(lim * lim + 2 * GEO.BRAKE * d);
+    if (allow < vt) vt = allow;
+  }
+  return vt;
 }
 
 function stepRace(R, dt) {
@@ -255,44 +273,45 @@ function stepRace(R, dt) {
         c.tyre.comp = c.nextComp || c.tyre.comp;
         c.tyre.wear = 0; c.wear = 0;
         if (c.dmg > 0) { c.dmg = Math.max(0, c.dmg - DMG.repair); c.repairs++; }
-        c.s += 30; // pit exit
+        c.s += 26; // pit exit: rejoins down the lane, not on the pit box
+        c.recovPit = 3.0; c.ghostT = 2.6;
         if (c.isPlayer) R.radio.push({ lap: c.lap + 1, text: c.repairs ? RADIO.repair[0] : RADIO.pit[1] });
       }
       continue;
     }
     const mu = carMu(c, W.wet) * (T.def.corner || 1);
-    let vmax = carVmax(c, 0);
+    const vmaxBase = carVmax(c, 0);
     if (c.modeT > 0) { c.modeT -= dt; if (c.modeT <= 0) c.mode = 'normal'; }
 
     // drafting
     const ahead = findAhead(R, c, 45);
-    if (ahead && !ahead.dnf) vmax *= 1.028;
+    const drafting = !!(ahead && !ahead.dnf);
+    const vmaxDraft = drafting ? vmaxBase * 1.028 : vmaxBase;
 
     // safety car: the leader crawls, the rest close up until they are on its gearbox
+    let vmaxC = vmaxDraft;
     if (R.sc.active) {
       const gapA = ahead ? progOf(R, ahead) - progOf(R, c) : 999;
       let cap = 24;
-      if (gapA > 14) cap = 43;
-      else if (gapA < 7) cap = 19;
-      vmax = Math.min(vmax, cap);
+      if (gapA > 14) cap = 45;
+      else if (gapA < 7) cap = 22;
+      vmaxC = Math.min(vmaxDraft, cap);
     }
 
-    // lookahead braking
-    const look = 150;
+    // lookahead braking, then the traffic cap — each cap is measured so the
+    // result screen can name what took the time
     const s0 = c.s;
-    let vt = vmax;
-    const baseIdx = idxOf(T, s0);
-    for (let d = 0; d <= look; d += 10) {
-      const i2 = (baseIdx + Math.round(d / T.ds)) % T.n;
-      const lim = Math.min(vmax, Math.sqrt(mu) * T.vbase[i2]);
-      const allow = Math.sqrt(lim * lim + 2 * GEO.BRAKE * d);
-      if (allow < vt) vt = allow;
-    }
+    const vtFree = targetSpeed(T, s0, mu, vmaxBase);
+    const vtDraft = drafting ? targetSpeed(T, s0, mu, vmaxDraft) : vtFree;
+    const vtSc = vmaxC !== vmaxDraft ? targetSpeed(T, s0, mu, vmaxC) : vtDraft;
+    let vt = vtSc;
     // traffic cap
+    let trafficCap = false;
     if (ahead && !ahead.dnf && ahead.pitT <= 0) {
       const gap = progOf(R, ahead) - progOf(R, c);
       if (gap > -2 && gap < 16 && !(c.passT > 0 && c.passTarget === ahead.id)) {
-        vt = Math.min(vt, ahead.v + 1.2);
+        const cap = ahead.v + 1.2;
+        if (cap < vt) { vt = cap; trafficCap = true; }
         if (!R.sc.active) c.press += dt * pressRate(R, c, ahead);
       }
     }
@@ -308,13 +327,36 @@ function stepRace(R, dt) {
     c.s += c.v * dt;
     c.prog += c.v * dt;
 
+    /* ---- ledger: where the un-modelled time goes ----
+       three shadow copies of this car run the same speed profile with no
+       traffic (free), with the slipstream (draft) and with the safety car
+       (sc); the difference between them is what each one really cost */
+    if (!c.acc) c.acc = { traf: 0, sc: 0, draft: 0, mist: 0, pit: 0, ideal: 0 };
+    {
+      const A = GEO.ACCEL * dt * (c.mode === 'attack' ? 1.06 : 1);
+      const adv = (v0, target) => v0 < target ? Math.min(target, v0 + A) : Math.max(target, v0 - GEO.BRAKE * dt);
+      c.vShF = adv(c.vShF || 0, vtFree);
+      c.vShD = adv(c.vShD || 0, vtDraft);
+      c.vShS = adv(c.vShS || 0, vtSc);
+      const ds = c.v * dt;
+      const T1 = (v) => ds / Math.max(1, v);
+      c.acc.ideal = (c.acc.ideal || 0) + T1(c.vShF);
+      c.acc.draft += T1(c.vShD) - T1(c.vShF);
+      c.acc.sc += T1(c.vShS) - T1(c.vShD);
+      const lost = T1(c.v) - T1(c.vShS);
+      if (c.spinT > 0 || c.mistT > 0) c.acc.mist += lost;
+      else if (c.recovPit > 0) { c.acc.pit += lost; c.recovPit -= dt; }
+      else c.acc.traf += lost;
+    }
+
     // wear + fuel
     const lapFrac = (c.v * dt) / T.len;
     c.wear += lapFrac * c.spec.wearRate * T.def.wear * wearOf(c.tyre.comp, W.wet) *
       (c.mode === 'attack' ? 1.45 : c.mode === 'save' ? 0.68 : 1) * (1 + W.wet * 0.15);
     c.tyre.wear = c.wear;
-    if (!c.isPlayer) c.fuel -= lapFrac * (1 / Math.max(3, R.laps)) * 1.02;
-    else c.fuel -= lapFrac * (1 / Math.max(3, R.laps)) * (c.mode === 'attack' ? 1.16 : c.mode === 'save' ? 0.9 : 1);
+    const burn = 1 + (c.spec.fuelMod || 0);
+    if (!c.isPlayer) c.fuel -= lapFrac * (1 / Math.max(3, R.laps)) * 1.02 * burn;
+    else c.fuel -= lapFrac * (1 / Math.max(3, R.laps)) * (c.mode === 'attack' ? 1.16 : c.mode === 'save' ? 0.9 : 1) * burn;
 
     // wet-track mistakes: slicks + pushing = spin (visible, survivable, damages the car)
     const slick = TIRE[c.tyre.comp].slick;
@@ -322,9 +364,9 @@ function stepRace(R, dt) {
       const risk = 0.0032 * (W.wet - 0.28) / 0.72 * (c.mode === 'attack' ? 1.8 : c.mode === 'save' ? 0.5 : 1)
         * (0.6 + c.spec.brave * 0.8) * (1.25 - c.spec.cons * 0.5);
       if (R.rng() < risk * dt) {
-        c.spinT = 2.2;
+        c.spinT = 2.2; c.mistT = 3.0;
         c.v *= 0.35;
-        c.dmg += 4 + R.rng() * 7;
+        c.dmg += 4 + R.rng() * 7; c.spd=(c.spd||0)+11;
         c.laneT = R.rng() < 0.5 ? -1 : 1;
         R.stats.spins++;
         R.events.push({ t: R.t, type: 'spin', car: c.name });
@@ -335,25 +377,39 @@ function stepRace(R, dt) {
       }
     }
     if (c.spinT > 0) c.spinT -= dt;
+    if (c.mistT > 0) c.mistT -= dt;
 
-    // driver mistakes: worn tyres, pushing, or slicks on a damp surface
+    // driver mistakes: worn tyres, pushing, slicks on a damp surface, and
+    // pressure from the car right behind (choking)
     if (!R.sc.active && c.spinT <= 0 && c.lap > 0) {
       const worn = c.wear > 0.58;
       const push = c.mode === 'attack' || c.press > 0.9;
       const damp = W.wet > 0.2 && slick;
-      if (worn || push || damp) {
+      const carBehind = findBehind(R, c, 11);
+      let choke = 0;
+      if (carBehind) {
+        const close = 1 - clamp((progOf(R, c) - progOf(R, carBehind)) / 11, 0, 1);
+        choke = close * (0.45 + (1 - c.spec.cons) * 0.9) * (c.lap >= R.laps - 2 ? 1.25 : 1);
+      }
+      if (worn || push || damp || choke > 0.6) {
         let risk = 0;
         if (worn) risk += (c.wear - 0.58) * 0.0105;
         if (push) risk += 0.0011;
         if (damp) risk += 0.0012;
+        if (choke > 0.6) risk += 0.0007 * choke;
         risk *= 1.25 - c.spec.cons * 0.55;
         if (R.rng() < risk * dt) {
-          c.spinT = 1.6;
-          c.v *= 0.55;
-          c.dmg += 5 + R.rng() * 10;
+          const chokeHit = choke > 0.6 && !worn && !damp;
+          c.spinT = chokeHit ? 1.15 : 1.6; c.mistT = chokeHit ? 1.8 : 2.6;
+          c.v *= chokeHit ? 0.68 : 0.55;
+          const dd = chokeHit ? R.rng() * 2 : 4 + R.rng() * 8; c.dmg += dd; c.mkd=(c.mkd||0)+dd;
           R.stats.mistakes = (R.stats.mistakes || 0) + 1;
           R.events.push({ t: R.t, type: 'mistake', car: c.name });
-          if (c.isPlayer) { R.radio.push({ lap: c.lap + 1, text: RADIO.spin[1] }); AUD.play('crash'); }
+          if (c.isPlayer) {
+            R.radio.push({ lap: c.lap + 1, text: choke > 0.4 ? RADIO.choke[0] : RADIO.spin[1] });
+            AUD.play('crash');
+          }
+          if (chokeHit) R.stats.chokes = (R.stats.chokes || 0) + 1;
         }
       }
     }
@@ -364,8 +420,14 @@ function stepRace(R, dt) {
       c.lap++;
       const lapT2 = R.t - c.lapStart;
       c.lapStart = R.t;
-      c.laps.push({ t: lapT2, wear: c.wear, comp: c.tyre.comp, wet: W.wet, mode: c.mode, dmg: c.dmg, fuel: c.fuel, lap: c.lap, v: c.v, pit: c.pitAcc || 0 });
+      const acc = c.acc || { traf: 0, sc: 0, draft: 0, mist: 0, pit: 0 };
+      const st0 = c.lapState || { wear: 0, dmg: 0, fuel: c.fuelMax || 1, comp: c.tyre.comp };
+      c.laps.push({ t: lapT2, wear: c.wear, comp: c.tyre.comp, wet: W.wet, mode: c.mode, dmg: c.dmg, fuel: c.fuel, lap: c.lap, v: c.v, pit: c.pitAcc || 0,
+        wear0: st0.wear, dmg0: st0.dmg, fuel0: st0.fuel, comp0: st0.comp, pre: c.lap === 1 ? (c.startOff || 0) : 0,
+        traf: acc.traf || 0, sc: acc.sc || 0, draft: acc.draft || 0, mist: acc.mist || 0, pitx: acc.pit || 0, ideal: acc.ideal || 0 });
+      c.lapState = { wear: c.wear, dmg: c.dmg, fuel: c.fuel, comp: c.tyre.comp };
       c.pitAcc = 0;
+      c.acc = { traf: 0, sc: 0, draft: 0, mist: 0, pit: 0, ideal: 0 };
       c.posHist.push(c.pos || 1);
       c.dmgHist.push(c.dmg);
       // planned pit stop
@@ -400,7 +462,7 @@ function stepRace(R, dt) {
       let failed = false;
       if (R.rng() < c.spec.dnf * 0.055) failed = true;
       if (!failed && c.dmg > DMG.dnfFrom) {
-        const p = clamp((c.dmg - DMG.dnfFrom) / 44, 0, 0.55) * 0.26;
+        const p = clamp((c.dmg - DMG.dnfFrom) / 44, 0, 0.55) * 0.21;
         if (R.rng() < p) failed = true;
       }
       if (failed) {
@@ -409,7 +471,7 @@ function stepRace(R, dt) {
         else {
           R.stats.rivalDnf++;
           R.events.push({ t: R.t, type: 'dnf', car: c.name });
-          if (!R.sc.active && R.rng() < 0.45) deploySC(R, 'dnf');
+          if (!R.sc.active && R.rng() < 0.62) deploySC(R, 'dnf');
         }
         continue;
       }
@@ -438,25 +500,27 @@ function stepRace(R, dt) {
     }
   }
 
-  // contact
+  // contact (a car just out of the pit box is blended back in, not rear-ended)
   for (let i = 0; i < R.cars.length; i++) {
     const a = R.cars[i];
-    if (a.dnf || a.finished || a.pitT > 0) continue;
+    if (a.ghostT > 0) a.ghostT -= dt;
+    if (a.dnf || a.finished || a.pitT > 0 || a.ghostT > 0) continue;
     for (let j = i + 1; j < R.cars.length; j++) {
       const b = R.cars[j];
-      if (b.dnf || b.finished || b.pitT > 0) continue;
+      if (b.dnf || b.finished || b.pitT > 0 || b.ghostT > 0) continue;
       const gap = Math.abs(progOf(R, a) - progOf(R, b));
       if (gap < 4.6 && Math.abs(a.lane - b.lane) < 0.5 && Math.abs(a.v - b.v) > 3.5) {
         const risky = (0.5 + a.spec.brave * 0.5) * (0.5 + b.spec.brave * 0.5);
-        if (R.rng() < 0.16 * risky) {
+        if (R.rng() < 0.12 * risky) {
           const dmg = 6 + R.rng() * 13;
           a.dmg += dmg; b.dmg += dmg * 0.6;
+          a.dev=(a.dev||0)+dmg; b.dev=(b.dev||0)+dmg*0.6; a.devN=(a.devN||0)+1; b.devN=(b.devN||0)+1;
           a.v *= 0.86; b.v *= 0.9;
           a.laneT = a.lane > 0 ? 1.6 : -1.6;
           R.contact++; R.stats.contact++;
           if (a.isPlayer || b.isPlayer) { R.radio.push({ lap: R.player.lap + 1, text: RADIO.contact[0] }); AUD.play('crash'); }
           R.events.push({ t: R.t, type: 'contact' });
-          if (!R.sc.active && (a.dmg > DMG.terminal || b.dmg > DMG.terminal) && R.rng() < 0.22) deploySC(R, 'crash');
+          if (!R.sc.active && (a.dmg > DMG.terminal || b.dmg > DMG.terminal) && R.rng() < 0.26) deploySC(R, 'crash');
         }
       }
     }
@@ -501,6 +565,17 @@ function chooseNextTyre(R, c) {
 }
 
 function progOf(R, c) { return c.lap * R.T.len + c.s; }
+
+function findBehind(R, c, maxGap) {
+  let best = null, bg = 1e9;
+  const cp = progOf(R, c);
+  for (const o of R.cars) {
+    if (o === c || o.dnf || o.pitT > 0) continue;
+    const g = cp - progOf(R, o);
+    if (g > -2 && g < maxGap && g < bg) { bg = g; best = o; }
+  }
+  return best;
+}
 
 function findAhead(R, c, maxGap) {
   let best = null, bg = 1e9;
