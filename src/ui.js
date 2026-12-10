@@ -566,7 +566,7 @@ const UI = {
     const tgtNow = targetFor(run);
     const cutText = out.cutNote
       ? (out.cutNote.early
-        ? `<b>계약선 미달</b> — 유예 기간이라 상금 ${won(out.cutNote.lost)}이 깎였습니다. ${tgtNow.impossible ? `다음 레이스 최대 25점으로는 ${CUT[Math.min(run.round, 7)]}점까지 닿지 않습니다` : `다음 레이스 P${tgtNow.minPos} 이상 필요`}`
+        ? `<b>계약선 미달</b> — 유예 기간이라 상금 ${won(out.cutNote.lost)}이 깎였습니다. ${tgtNow.impossible ? `다음 레이스에서 최대 25점을 얻어도 계약선 ${CUT[Math.min(run.round + 1, 7)]}점에는 닿지 않습니다` : `다음 레이스 P${tgtNow.minPos} 이상 필요`}`
         : out.cutNote.strikes >= 2
           ? `<b>경고 2회</b> — 계약이 종료됩니다.`
           : `<b>경고 ${out.cutNote.strikes}회</b> — 다음 레이스도 미달이면 계약이 끝납니다. ${CUT[Math.min(run.round, 7)]}점 필요`)
