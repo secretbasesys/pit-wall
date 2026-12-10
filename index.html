@@ -2686,6 +2686,7 @@ function loadRun() {
       /* v1.1 saves: a sponsor signed for one race only */
       if (s.sponsor && s.sponsorLeft == null) { s.sponsorLeft = 1; s.sponsorHits = 0; }
       if (s.adapt === undefined) s.adapt = null;
+      sanitizeStandings(s);
       return s;
     }
   } catch (e) { }
@@ -2746,9 +2747,19 @@ function makeRivals(rng, season, playerDriver) {
 }
 function makeRivalsStandings(run) {
   run.standings = {};
-  run.rivals.forEach(r => run.standings[r.driver] = 0);
-  run.standings[runPlayerDriver(run)] = 0;
+  run.rivals.forEach(r => { const d = driverById(r.driver); run.standings[d ? d.name : r.driver] = 0; });
   run.standings.__player = 0;
+}
+/* older saves keyed the table by driver id as well as by name, which listed
+   everybody twice and pushed the player's season position down */
+function sanitizeStandings(run) {
+  if (!run || !run.standings) return;
+  DRIVERS.forEach(d => { if (run.standings[d.id] != null) delete run.standings[d.id]; });
+  const nm = driverById(run.driver) ? driverById(run.driver).name : null;
+  if (nm && run.standings[nm] != null) {
+    run.standings.__player = (run.standings.__player || 0) + run.standings[nm];
+    delete run.standings[nm];
+  }
 }
 function runPlayerDriver(run) { return run.driver || 'han'; }
 
@@ -3291,6 +3302,7 @@ function checkAchievements(R, res, pos) {
 
 function seasonSummary() {
   const run = APP.run;
+  sanitizeStandings(run);
   const order = Object.entries(run.standings).map(([k, v]) => ({ name: k === '__player' ? driverById(run.driver).name : k, pts: v, me: k === '__player' }));
   order.sort((a, b) => b.pts - a.pts);
   const meIdx = order.findIndex(o => o.me) + 1;
@@ -4043,6 +4055,7 @@ const UI = {
         <div class="pMods">${modText(p.mod)}</div>
         <div class="pTrait">${esc(p.trait)}</div>
       </button>`).join('');
+    sanitizeStandings(run);
     const allStand = Object.entries(run.standings).map(([k, v]) => ({ name: k === '__player' ? driverById(run.driver).name : k, pts: v, me: k === '__player' }))
       .sort((x, y) => y.pts - x.pts);
     const meIdx = allStand.findIndex(x => x.me);

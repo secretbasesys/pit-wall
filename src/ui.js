@@ -540,6 +540,7 @@ const UI = {
         <div class="pMods">${modText(p.mod)}</div>
         <div class="pTrait">${esc(p.trait)}</div>
       </button>`).join('');
+    sanitizeStandings(run);
     const allStand = Object.entries(run.standings).map(([k, v]) => ({ name: k === '__player' ? driverById(run.driver).name : k, pts: v, me: k === '__player' }))
       .sort((x, y) => y.pts - x.pts);
     const meIdx = allStand.findIndex(x => x.me);
