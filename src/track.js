@@ -124,14 +124,53 @@ function buildTrack(def) {
   }
   let straightLen = 0;
   for (let i = 0; i < n; i++) if (ft[i] > 0.9 * 62) straightLen += ds;
+  /* ---- boost zones: the long full-throttle stretches ----
+     painted as glow chevrons and worth a little extra in the slipstream, so a
+     straight is somewhere a pass really can happen instead of a long wait */
+  const isOn = new Uint8Array(n);
+  for (let i = 0; i < n; i++) isOn[i] = ft[i] > 0.962 * 62 ? 1 : 0;
+  let base = 0;
+  while (base < n && isOn[base]) base++;
+  const zones = [];
+  let zs = -1;
+  for (let k2 = 0; k2 <= n; k2++) {
+    const on = k2 < n ? isOn[(base + k2) % n] : 0;
+    if (on && zs < 0) zs = k2;
+    else if (!on && zs >= 0) {
+      const lenM = (k2 - zs) * ds;
+      if (lenM >= 80) {
+        const a = (base + zs) % n, b = (base + k2) % n;
+        zones.push({ s0: a * ds, s1: b * ds, len: lenM });
+      }
+      zs = -1;
+    }
+  }
+  /* only the longest few straights earn chevrons, so the paint stays a
+     highlight instead of a hazard stripe */
+  zones.sort((a2, b2) => b2.len - a2.len);
+  const topZones = zones.slice(0, 3);
   const T = {
     def, n, ds, x, y, k, vbase, hx, hy, len: def.len,
     minx, maxx, miny, maxy,
     bboxW: maxx - minx, bboxH: maxy - miny,
-    straightFrac: straightLen / Math.max(1, n * ds)
+    straightFrac: straightLen / Math.max(1, n * ds),
+    zones: topZones
   };
   TCACHE[def.id] = T;
   return T;
+}
+
+/* is this distance inside a boost zone? (zones may wrap the start line) */
+function zoneAt(T, s) {
+  const z = T.zones;
+  if (!z || !z.length) return null;
+  s = ((s % T.len) + T.len) % T.len;
+  for (let i = 0; i < z.length; i++) {
+    const q = z[i];
+    if (q.s1 > q.s0) { if (s >= q.s0 && s <= q.s1) return q; }
+    else if (s >= q.s0 || s <= q.s1) return q;
+  }
+  return null;
 }
 
 function idxOf(T, s) {

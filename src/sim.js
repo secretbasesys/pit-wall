@@ -102,6 +102,7 @@ function createRace(cfg) {
       repairs: 0, warn: 0, spinT: 0, mistT: 0,
       brake: 0, draftOn: false, boosting: false, ecoOn: false, vPrev: 0,
       intent: 'normal', posD: 0, posDT: -999,
+      boostT: 0, inZone: false,
       pitU: 0, pitProg: 0, pitBoxU: 0.80, pitDur: 0, stuck: 0,
       acc: { traf: 0, sc: 0, draft: 0, mist: 0, pit: 0, ideal: 0 }
     }, o));
@@ -134,7 +135,12 @@ function createRace(cfg) {
   // starting grid: player starts from a drawn slot
   const order = cars.slice();
   shuffle(order, rng);
-  order.forEach((c, i) => { c.slot = i; c.s = -i * 20; c.prog = c.s; c.startOff = i * 20; });
+  /* a staggered grid: alternate sides of the road, so the start line reads as
+     a grid of cars rather than one pile. They converge on the green. */
+  order.forEach((c, i) => {
+    c.slot = i; c.s = -i * 20; c.prog = c.s; c.startOff = i * 20;
+    c.lane = (i % 2) ? 1 : -1; c.laneT = c.lane;
+  });
   // fuel weight baseline
   cars.forEach(c => { c.fuelMax = c.isPlayer ? cfg.fuelMax : 1; });
 
@@ -154,6 +160,11 @@ function createRace(cfg) {
     officeDone: false, overtakes: 0, contact: 0, maxPos: 0, minPos: 99, refuel: !!cfg.refuel,
     round: cfg.round, finishOrder: [], highlight: null, lastLapAnnounced: 0,
     parts: [], pops: [], aiLog: [], playerPit: { lap: null }, lastAiCall: -99,
+    /* v1.6 casual layer: a nitro tank the player fills by driving well, the
+       combo counter, the fastest-lap purse, and the start lights */
+    nitro: 0, combo: 0, comboT: -99, comboBonus: 0, fastestBonus: 0, bonusMoney: 0,
+    bestLapAll: null, bestLapBy: null, lightsLit: 0, startPress: null, startBoost: 0,
+    pitMini: { hit: false }, confettiAt: null,
     stats: { sc: 0, contact: 0, spins: 0, mistakes: 0, rain: 0, rivalDnf: 0, playerDnf: 0, scPits: 0, flips: 0 },
     lapPar: cfg.lapPar || 40
   };
@@ -220,6 +231,8 @@ function carVmax(c, idx) {
      in tyres (see the wear line in stepRace) */
   if (c.aiPush) v *= 1.009;
   if (c.aiSave) v *= 0.986;
+  /* nitro burn: the loud, free-feeling few seconds the boost button buys */
+  if (c.boostT > 0) v *= 1.058;
   if (c.lean) v *= LEAN_VMAX;
   if (c.fuel <= 0) v *= 0.72;
   return v;
@@ -323,16 +336,30 @@ function stepRace(R, dt) {
   const T = R.T;
   R.t += dt;
   if (R.phase === 'grid') {
+    /* five F1 start lamps light one at a time over 1.5 s, then go out. The
+       player may tap [스타트!] for a rocket launch: the sim records the moment
+       of the tap and judges it when the lamps go out. */
     R.gridT = (R.gridT || 0) + dt;
-    const shown = 3 - R.gridT / Math.max(1, R.timeScale);
-    const c = Math.max(0, Math.ceil(shown));
-    if (c > 0 && c !== R.lastCount) { R.lastCount = c; AUD.play('count'); }
-    if (R.gridT >= 3 * R.timeScale) {
+    const ts = Math.max(1, R.timeScale || 1);
+    const LO = 1.8 * ts;                      // lights out, in sim seconds
+    R.lightsOutT = LO;
+    const lit = Math.min(5, Math.floor(R.gridT / (0.30 * ts)));
+    if (lit > (R.lightsLit || 0)) { R.lightsLit = lit; AUD.play('count'); }
+    if (R.gridT >= LO) {
       R.phase = 'green'; R.started = true;
+      R.lightsLit = 0;
+      R.goT = R.t;
+      R.cars.forEach(c => { c.laneT = 0; });
       R.radio.push({ lap: 0, text: RADIO.green[0] });
       if (R.setupFix) R.radio.push({ lap: 1, text: R.setupFix.why });
-      R.banner = { text: 'GO', t0: (typeof performance !== 'undefined' ? performance.now() : 0), dur: 900 };
+      R.banner = { text: 'LIGHTS OUT', t0: (typeof performance !== 'undefined' ? performance.now() : 0), dur: 1000 };
       AUD.play('go');
+      /* judge the start a tap asked for: a tap on the lamps-out moment is a
+         rocket start, a tap far too early is a jump start and gets nothing */
+      if (R.startPress != null && !R.startBoost) {
+        const d = LO - R.startPress;           // > 0 means tapped early
+        if (d <= 0.45 * ts && d >= -0.40 * ts) applyStartBoost(R);
+      }
     }
     return;
   }
@@ -412,11 +439,12 @@ function stepRace(R, dt) {
       continue;
     }
     updateIntent(R, c, dt);
-    c.boosting = !R.sc.active && c.v >= 0 && ((c.isPlayer && c.mode === 'attack') || (!c.isPlayer && c.aiPush));
+    c.boosting = !R.sc.active && c.v >= 0 && ((c.isPlayer && (c.mode === 'attack' || c.boostT > 0)) || (!c.isPlayer && c.aiPush));
     c.ecoOn = c.mode === 'save' || (!c.isPlayer && c.aiSave);
     const mu = carMu(c, W.wet) * (T.def.corner || 1);
     const vmaxBase = carVmax(c, 0);
     if (c.modeT > 0) { c.modeT -= dt; if (c.modeT <= 0) c.mode = 'normal'; }
+    if (c.boostT > 0) { c.boostT -= dt; if (c.boostT < 0) c.boostT = 0; }
 
     // drafting
     const ahead = findAhead(R, c, 45);
@@ -425,7 +453,19 @@ function stepRace(R, dt) {
        18 m, the distance the draft is worth something at */
     c.draftOn = !!(drafting && ahead && !ahead.dnf && ahead.pitT <= 0 && c.v > 12 && !R.sc.active &&
       (progOf(R, ahead) - progOf(R, c)) < 19);
-    const vmaxDraft = drafting ? vmaxBase * 1.028 : vmaxBase;
+    /* a boost zone down the straight is worth a little more in the tow */
+    c.inZone = !!zoneAt(T, c.s);
+    const vmaxDraft = drafting ? vmaxBase * (c.inZone ? 1.044 : 1.028) : vmaxBase;
+    /* ---- the nitro tank: slipstream, lifting for the corners, and the
+       boost zone itself pour charge back in (F1 Clash's power unit bar,
+       made loud) ---- */
+    if (c.isPlayer) {
+      let gain = 0;
+      if (c.draftOn) gain += 4.4;
+      if (c.mode === 'save' && !R.sc.active) gain += 2.6;
+      if (c.inZone && c.v > 30) gain += 1.4;
+      if (gain > 0) R.nitro = Math.min(100, (R.nitro || 0) + gain * dt);
+    }
 
     // safety car: the leader crawls, the rest close up until they are on its gearbox
     let vmaxC = vmaxDraft;
@@ -593,6 +633,22 @@ function stepRace(R, dt) {
       if (c.outLapT > 0) c.outLapT--;
       const lapT2 = R.t - c.lapStart;
       c.lapStart = R.t;
+      /* the fastest lap of the race is purple and pays: the one number every
+         casual racer chases */
+      if (c.lap >= 2 && !(c.outLapT > 0) && lapT2 > 5) {
+        if (R.bestLapAll == null || lapT2 < R.bestLapAll - 1e-6) {
+          R.bestLapAll = lapT2;
+          R.bestLapBy = c.id;
+          if (c.isPlayer) {
+            R.fastestBonus = (R.fastestBonus || 0) + 500;
+            R.bonusMoney = (R.bonusMoney || 0) + 500;
+            R.banner = { text: 'FASTEST LAP ' + fmtLap(lapT2), t0: (typeof performance !== 'undefined' ? performance.now() : 0), dur: 1900, kind: 'fast' };
+            R.pops.push({ s: c.s, off: 0, text: 'FASTEST LAP', sub: '+₩500', t: R.t, life: 3.0, col: '#c9a2ff', big: true, dy: 16 });
+            R.radio.push({ lap: c.lap + 1, text: '패스티스트 랩! ' + fmtLap(lapT2) + ' — 보너스 500.' });
+            AUD.play('fast');
+          }
+        }
+      }
       const acc = c.acc || { traf: 0, sc: 0, draft: 0, mist: 0, pit: 0 };
       const st0 = c.lapState || { wear: 0, dmg: 0, fuel: c.fuelMax || 1, comp: c.tyre.comp };
       c.laps.push({ t: lapT2, wear: c.wear, comp: c.tyre.comp, wet: W.wet, mode: c.mode, dmg: c.dmg, fuel: c.fuel, lap: c.lap, v: c.v, pit: c.pitAcc || 0,
@@ -682,7 +738,11 @@ function stepRace(R, dt) {
         c.finished = true;
         c.finishTime = R.t;
         R.finishOrder.push(c);
-        if (c.isPlayer) { R.phase = 'playerDone'; R.phaseT = 0; }
+        if (c.isPlayer) {
+          R.phase = 'playerDone'; R.phaseT = 0;
+          /* the flag: confetti over the track once the line is crossed */
+          if (!c.dnf) R.confettiAt = (typeof performance !== 'undefined' ? performance.now() : 0);
+        }
       }
     }
 
@@ -716,6 +776,7 @@ function stepRace(R, dt) {
       if (c.isPlayer) {
         R.pitLost.P += c.pitT;
         R.playerPit = { lap: c.lap, t: R.t };
+        R.pitMini = { hit: false, t0: R.t };
         R.radio.push({ lap: c.lap + 1, text: RADIO.pit[0] });
         AUD.play('pit');
       }
@@ -849,6 +910,30 @@ function resolvePass(R, c) {
       R.radio.push({ lap: c.lap + 1, text: fmt(RADIO.overtake[Math.floor(R.rng() * 3)], { p, n: tgt.name }) });
       R.highlight = { t: R.t, type: 'pass', other: tgt.name, to: p };
       if (R.sc.active || (R.sc.justEnded || 0) > 0) R.stats.flips++;
+      /* ---- consecutive passes: 2x COMBO!, 3x STREAK! — charge and cash ---- */
+      if (R.t - (R.comboT == null ? -99 : R.comboT) < 16) R.combo = Math.min(9, (R.combo || 1) + 1);
+      else R.combo = 1;
+      R.comboT = R.t;
+      if (R.combo >= 2) {
+        const bonus = 250 * (R.combo - 1);
+        R.nitro = Math.min(100, (R.nitro || 0) + 22);
+        R.comboBonus = (R.comboBonus || 0) + bonus;
+        R.bonusMoney = (R.bonusMoney || 0) + bonus;
+        R.pops.push({
+          s: c.s, off: (c.lane || 0) * 18, text: R.combo >= 3 ? R.combo + 'x STREAK!' : R.combo + 'x COMBO!',
+          sub: '+₩' + bonus.toLocaleString('ko-KR') + ' · +22%', t: R.t, life: 2.9, col: '#f2d15a', big: true, dy: 17
+        });
+        const fastOn = R.banner && R.banner.kind === 'fast' &&
+          (typeof performance !== 'undefined') && performance.now() - (R.banner.t0 || 0) < 900;
+        if (!fastOn) {
+          R.banner = {
+            text: R.combo >= 3 ? R.combo + 'x STREAK!' : R.combo + 'x COMBO!',
+            t0: (typeof performance !== 'undefined' ? performance.now() : 0), dur: 1200, kind: 'combo'
+          };
+        }
+        R.radio.push({ lap: c.lap + 1, text: R.combo >= 3 ? R.combo + '연속 추월! 니트로가 차오릅니다.' : '연속 추월 — 콤보 보너스 ' + bonus + '.' });
+        AUD.play('combo');
+      }
     } else if (tgt.isPlayer) {
       const p = posOf(R, tgt);
       R.radio.push({ lap: tgt.lap + 1, text: fmt(RADIO.passed[0], { p, n: c.name }) });

@@ -83,7 +83,8 @@ def run(p, W, H):
 
     # ---- result screen unchanged in shape
     pg.evaluate("""()=>{const R=APP.race;let n=0;APP.paused=true;while(R.phase!=='done'&&n<120000){stepRace(R,0.05);n++;}}""")
-    pg.wait_for_timeout(900)
+    # v1.6 holds the race screen for the finish confetti before the result
+    pg.wait_for_timeout(2400)
     if pg.evaluate("()=>!!APP.pending && !!APP.pending.analysis"):
         rows = pg.evaluate("()=>[...document.querySelectorAll('.whyRow .wk')].map(e=>e.innerText)")
         acc = pg.evaluate("""()=>{const a=APP.pending.analysis;

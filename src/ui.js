@@ -86,6 +86,9 @@ const UI = {
       case 'call-pit': if (callPit()) RACEUI.sync(APP.race); break;
       case 'call-push': if (callMode('attack')) RACEUI.sync(APP.race); break;
       case 'call-save': if (callMode('save')) RACEUI.sync(APP.race); break;
+      case 'call-boost': if (callBoost()) RACEUI.sync(APP.race); break;
+      case 'call-start': if (tapStart(APP.race)) RACEUI.sync(APP.race); break;
+      case 'call-pitout': if (callPitOut()) RACEUI.sync(APP.race); break;
       case 'part': this.takePart(id); break;
       case 'skip-part': AUD.play('tap'); this.afterReward(); break;
       case 'next-race': AUD.play('tap'); this.nextAfterResult(); break;
@@ -487,6 +490,8 @@ const UI = {
         </div>
         <div class="mapWrap"><canvas id="map"></canvas>
           <div class="hintChip" id="hintChip"></div>
+          <div class="comboChip" id="comboChip"></div>
+          <button class="startBtn" data-act="call-start" id="cStart">⚡ 스타트!</button>
         </div>
         <div class="focus"><canvas id="focusCv"></canvas></div>
         <div class="side">
@@ -513,10 +518,16 @@ const UI = {
             <div><b id="iPos">—</b><span>순위</span></div>
             <div><b id="iPit">0</b><span>피트</span></div>
           </div>
-          <div class="calls">
+          <div class="calls" id="calls">
             <button class="call" data-act="call-pit" id="cPit"><b>피트 인</b><i>이번 랩</i></button>
+            <button class="call boost" data-act="call-boost" id="cBoost"><b>🔥 부스트</b><i id="cBoostN">0%</i><span class="ng"><i id="ngBar"></i></span></button>
             <button class="call" data-act="call-push" id="cPush"><b>푸시</b><i id="cPushN">2회</i></button>
             <button class="call" data-act="call-save" id="cSave"><b>아껴라</b><i id="cSaveN">2회</i></button>
+            <div class="pitMini" id="pitMini">
+              <div class="pmHead"><b>피트스톱</b><span id="pmGo">골드 존에 맞춰 탭!</span></div>
+              <div class="pmBar"><span class="pmGold"></span><b class="pmMark" id="pmMark"></b></div>
+              <button class="pmBtn" data-act="call-pitout">🔧 지금 출고!</button>
+            </div>
           </div>
         </div>
         <div class="pauseOv" id="pauseOv">
@@ -628,6 +639,7 @@ const UI = {
             <div class="resMeta">
               <div class="rmGap">${a ? `<b>${gapSign}${gapAbs}</b><span>초</span><i>· ${out.pos === 1 ? '2위와의 차' : '우승자와의 차'}</i>` : `<b>리타이어</b><i>· ${out.res && out.res.dnf ? esc(out.res.dnf.reason) : ''}</i>`}</div>
               <div class="rmLine"><b>+${out.pts}점</b> · 상금 ${won(out.prize)} · ★${out.trophies}</div>
+              ${out.bonus ? `<div class="rmBonus">보너스 +${won(out.bonus)}<i>콤보 ${won(out.comboBonus || 0)} · 패스티스트 랩 ${won(out.fastestBonus || 0)}</i></div>` : ''}
             </div>
           </div>
           <div class="cutWrap">
@@ -1029,7 +1041,8 @@ const RACEUI = {
     const lapEl = document.getElementById('rLap');
     if (lapEl) lapEl.textContent = String(Math.min(R.laps, p.lap + 1));
     if (R._lastLap === undefined) R._lastLap = 0;
-    if (p.lap !== R._lastLap && p.lap > 0 && !p.finished && p.lap < R.laps) {
+    if (p.lap !== R._lastLap && p.lap > 0 && !p.finished && p.lap < R.laps &&
+      !(R.banner && R.banner.kind === 'fast' && performance.now() - (R.banner.t0 || 0) < 1500)) {
       R._lastLap = p.lap;
       R.banner = { text: 'LAP ' + (p.lap + 1), t0: performance.now(), dur: 850 };
     }
@@ -1188,6 +1201,43 @@ const RACEUI = {
     if (cb) cb.classList.toggle('on', p.mode === 'attack');
     const cs = document.getElementById('cSave');
     if (cs) cs.classList.toggle('on', p.mode === 'save');
+    /* ---- v1.6: nitro gauge, start button, pit timing bar, combo chip ---- */
+    const cBst = document.getElementById('cBoost');
+    if (cBst) {
+      const nv = clamp(R.nitro || 0, 0, 100);
+      const ng = document.getElementById('ngBar');
+      if (ng) ng.style.width = nv.toFixed(1) + '%';
+      const bn = document.getElementById('cBoostN');
+      if (bn) bn.textContent = p.boostT > 0 ? '가속 중!' : Math.round(nv) + '%';
+      cBst.classList.toggle('ready', nv >= 50 && !(p.boostT > 0));
+      cBst.classList.toggle('on', p.boostT > 0);
+    }
+    const stB = document.getElementById('cStart');
+    if (stB) {
+      const show = R.phase === 'grid' || (R.goT != null && (R.t - R.goT) < 0.5 * (R.timeScale || 1));
+      stB.classList.toggle('show', !!show && !p.dnf);
+      stB.classList.toggle('hit', !!R.startBoost);
+      stB.textContent = R.startBoost ? '⚡ 로켓 스타트!' : '⚡ 스타트!';
+    }
+    const callsEl = document.getElementById('calls');
+    if (callsEl) {
+      const inBox = p.pitT > 0 && (p.pitProg || 0) > 0.18 && (p.pitProg || 0) < 0.84;
+      callsEl.classList.toggle('pit', inBox);
+      if (inBox) {
+        const mk = this.pitMark();
+        const pm = document.getElementById('pmMark');
+        if (pm) pm.style.left = (mk * 100).toFixed(1) + '%';
+        const hit = !!(R.pitMini && R.pitMini.hit);
+        const go = document.getElementById('pmGo');
+        if (go) go.textContent = hit ? '-1.2초 로켓 피트!' : '골드 존에 맞춰 탭!';
+      }
+    }
+    const cc = document.getElementById('comboChip');
+    if (cc) {
+      const onC = (R.combo || 0) >= 2 && (R.t - (R.comboT == null ? -99 : R.comboT)) < 10;
+      cc.textContent = onC ? ((R.combo >= 3 ? R.combo + 'x STREAK' : R.combo + 'x COMBO') + ' · ₩' + Math.round(R.comboBonus || 0).toLocaleString('ko-KR')) : '';
+      cc.classList.toggle('on', onC);
+    }
     // hint
     const hint = document.getElementById('hintChip');
     if (hint) {
@@ -1232,7 +1282,14 @@ const RACEUI = {
     const out = finishRunRound(R);
     if (!out) return;
     APP.race = R;
-    setTimeout(() => UI.renderResult(out), 550);
+    /* a finishing car gets a moment of confetti on the track before the
+       result screen takes over */
+    setTimeout(() => UI.renderResult(out), R.player.dnf ? 550 : 1700);
+  },
+  /* the pit timing marker: a needle sweeping the bar, gold in the middle */
+  pitMark() {
+    const t = (typeof performance !== 'undefined' ? performance.now() : 0);
+    return (Math.sin(t / 190) + 1) / 2;
   },
   achToast(id) {
     const a = ACHS.find(x => x.id === id);

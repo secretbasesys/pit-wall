@@ -68,6 +68,10 @@ const AUD = {
       case 'win': [523, 659, 784, 1046].forEach((f, i) => this.blip(f, 0.20, 'square', 0.15, t + i * 0.11)); break;
       case 'lose': [392, 330, 262].forEach((f, i) => this.blip(f, 0.26, 'triangle', 0.14, t + i * 0.14)); break;
       case 'cash': this.blip(1046, 0.07, 'square', 0.12); this.blip(1318, 0.10, 'square', 0.10, t + 0.06); break;
+      case 'boost': this.blip(180, 0.30, 'sawtooth', 0.15, t, 900); this.noise(0.32, 0.16, t, 900); this.blip(1320, 0.12, 'square', 0.07, t + 0.06); break;
+      case 'combo': this.blip(880, 0.06, 'square', 0.13); this.blip(1174, 0.07, 'square', 0.12, t + 0.06); this.blip(1568, 0.10, 'square', 0.11, t + 0.12); break;
+      case 'fast': [659, 880, 1174, 1568].forEach((f, i) => this.blip(f, 0.14, 'triangle', 0.12, t + i * 0.07)); break;
+      case 'pitgreat': this.noise(0.10, 0.18, t, 1400); this.blip(880, 0.08, 'square', 0.13, t + 0.04); this.blip(1320, 0.12, 'square', 0.11, t + 0.10); break;
     }
   },
   /* tiny 8-step sequencer */

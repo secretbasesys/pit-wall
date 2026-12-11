@@ -501,6 +501,75 @@ function callMode(mode) {
   AUD.play('radio');
   return true;
 }
+/* ---------- the casual layer: start tap, nitro, pit timing ---------- */
+/* the rocket start, applied the moment the tap is judged good */
+function applyStartBoost(R) {
+  R.startBoost = 1;
+  const p = R.player;
+  p.boostT = Math.max(p.boostT || 0, 4.5);
+  p.press += 0.9;
+  R.nitro = Math.min(100, (R.nitro || 0) + 25);
+  R.pops.push({ s: p.s, off: 0, text: 'ROCKET START!', sub: '니트로 +25%', t: R.t, life: 2.6, col: '#7ee2ff', big: true, dy: 30 });
+  R.radio.push({ lap: 1, text: '완벽한 스타트! 첫 코너까지 밀어붙입니다.' });
+  AUD.play('boost');
+  return true;
+}
+/* a tap on [⚡ 스타트!]: too early is a jump start, on the lamps out is the
+   rocket. Judged the instant it is tapped, so the player knows at once. */
+function tapStart(R) {
+  if (!R || R.player.dnf) return false;
+  const ts = Math.max(1, R.timeScale || 1);
+  const LO = R.lightsOutT != null ? R.lightsOutT : 1.8 * ts;
+  const d = LO - (R.gridT || 0);
+  if (R.phase === 'grid' && d > 0.45 * ts) {
+    R.radio.push({ lap: 1, text: '아직입니다 — 소등에 맞춰 탭!' });
+    AUD.play('back');
+    return false;
+  }
+  if (R.startBoost) return false;
+  R.startPress = R.gridT || 0;
+  if (d >= -0.40 * ts) return applyStartBoost(R);
+  return false;
+}
+
+/* [🔥 부스트]: spend half the tank on five seconds of loud, free speed */
+function callBoost() {
+  const R = APP.race; if (!R || R.phase === 'done') return false;
+  const p = R.player;
+  if (p.dnf || p.finished) return false;
+  if ((R.nitro || 0) < 50 || p.boostT > 0) return false;
+  R.nitro -= 50;
+  p.boostT = 5.0;
+  if (p.mode === 'save') { p.mode = 'normal'; p.modeT = 0; }
+  p.press += 0.55;
+  addRadio(R, '니트로! 지금 밀어붙입니다.');
+  AUD.play('boost');
+  return true;
+}
+
+/* [🔧 지금 출고!]: the pit-stop timing bar — gold zone inside 1.2 s off */
+function callPitOut() {
+  const R = APP.race; if (!R || R.phase === 'done') return false;
+  const p = R.player;
+  if (!(p.pitT > 0) || (p.pitProg || 0) < 0.18 || (p.pitProg || 0) > 0.84) return false;
+  if (R.pitMini && R.pitMini.hit) return false;
+  const mark = (typeof RACEUI !== 'undefined' && RACEUI.pitMark) ? RACEUI.pitMark() : 0.5;
+  if (Math.abs(mark - 0.5) <= 0.115) {
+    p.pitT = Math.max(0.16, p.pitT - 1.2);
+    p.pitDur = Math.max(0.16, (p.pitDur || p.pitT) - 1.2);
+    R.nitro = Math.min(100, (R.nitro || 0) + 40);
+    if (R.pitMini) R.pitMini.hit = true;
+    R.pitGreatAt = (typeof performance !== 'undefined' ? performance.now() : 0);
+    R.pops.push({ s: p.s, off: 0, text: 'ROCKET PIT!', sub: '-1.2초', t: R.t, life: 2.6, col: '#8fe6ff', big: true, dy: 30 });
+    addRadio(R, '-1.2초 로켓 피트! 니트로 충전 완료.');
+    AUD.play('pitgreat');
+    return true;
+  }
+  addRadio(R, '피트 타이밍이 아쉽습니다 — 골드 존에 맞춰야 합니다.');
+  AUD.play('back');
+  return false;
+}
+
 function addRadio(R, text) {
   const last = R.radio[R.radio.length - 1];
   if (last && last.text === text) return;
@@ -655,6 +724,9 @@ function finishRunRound(R) {
     run.adapt.left--;
     if (run.adapt.left <= 0) run.adapt = null;
   }
+  /* the casual layer pays out here: combo and fastest-lap money */
+  const bonus = Math.round(R.bonusMoney || 0);
+  if (bonus) prize += bonus;
   run.money += prize;
   const bestLap = R.player.laps.length ? Math.min.apply(null, R.player.laps.map(l => l.t)) : null;
   if (bestLap && (!run.bestLap || bestLap < run.bestLap)) run.bestLap = bestLap;
@@ -680,7 +752,7 @@ function finishRunRound(R) {
   checkAchievements(R, res, pos);
   const analysis = analyzeRace(R);
   run.round++;
-  const out = { pos, pts, prize, trophies: tw, dnf: res.dnf, track, analysis, res, cutNote, sponsorOut, money: run.money };
+  const out = { pos, pts, prize, trophies: tw, dnf: res.dnf, track, analysis, res, cutNote, sponsorOut, money: run.money, bonus, comboBonus: Math.round(R.comboBonus || 0), fastestBonus: Math.round(R.fastestBonus || 0) };
   run.lastResult = out;
   saveMeta(); saveRun();
   return out;
@@ -872,7 +944,7 @@ function finishGP(R) {
   APP.meta.races++;
   if (res.pos === 1) APP.meta.wins++;
   if (res.pos <= 3) APP.meta.pods++;
-  let tw = 4 + Math.max(0, 9 - res.pos);
+  let tw = 4 + Math.max(0, 9 - res.pos) + Math.min(6, Math.round((R.bonusMoney || 0) / 500));
   APP.meta.trophies += tw;
   saveMeta();
   const out = { pos: res.pos, dnf: res.dnf, time, record, best: rec.best, runs: rec.runs, track: gp.track, res, trophies: tw, bestPos: rec.bestPos };
@@ -891,7 +963,10 @@ function loop(ts) {
   if (!R) return;
   if (APP.screen === 'race' && !APP.paused && !APP.freeze && R.phase !== 'done') {
     const STEP = 0.05;
-    APP.acc += dt * R.timeScale * APP.speedMul;
+    /* the start lights run on the race clock whatever the speed setting, so
+       the lights-out tap is a skill on 1× and on 4× alike */
+    const mul = R.phase === 'grid' ? 1 : APP.speedMul;
+    APP.acc += dt * R.timeScale * mul;
     let guard = 0;
     while (APP.acc >= STEP && R.phase !== 'done' && guard++ < 80) {
       stepRace(R, STEP);

@@ -65,7 +65,8 @@ def run(p, W, H):
         # this keeps the analysis checks meaningful instead of seed-lucky
         for attempt in range(3):
             pg.evaluate("""()=>{const R=APP.race;let n=0;APP.paused=true;while(R.phase!=='done'&&n<90000){stepRace(R,0.05);n++;}}""")
-            pg.wait_for_timeout(900)
+            # v1.6 holds the race screen for the finish confetti before the result
+            pg.wait_for_timeout(2400)
             if pg.evaluate("()=>!!(APP.pending && APP.pending.analysis)"):
                 break
             nxt = pg.query_selector("[data-act='next-race']")

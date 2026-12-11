@@ -93,7 +93,7 @@ function pitGeom(T, p, rw) {
   const spec = pitLaneSpec(T);
   const total = spec.total, entry = spec.entry, exit = spec.exit;
   const S = 64;
-  const offW = (rw * 1.62) / p.sc;
+  const offW = (rw * 1.42) / p.sc;
   const cx = (T.minx + T.maxx) / 2, cy = (T.miny + T.maxy) / 2;
   const rampAt = (u) => pitSmooth(Math.min(1, u / 0.30, (1 - u) / 0.26));
   const offAt = (i) => Math.min(offW, 0.80 / Math.max(T.k[i], 1e-4));
@@ -157,7 +157,7 @@ function pitGeom(T, p, rw) {
     const q = pitPose({ pts }, u);
     boxes.push({ u, X: q.X, Y: q.Y, ang: q.ang, nx: q.nx, ny: q.ny });
   }
-  return { pts, boxes, u0, entry, exit, total, side, laneW: rw * 0.56 };
+  return { pts, boxes, u0, entry, exit, total, side, laneW: rw * 0.50 };
 }
 
 /* static circuit layer (bg + road + kerbs + start line), cached per size */
@@ -169,7 +169,9 @@ function trackLayer(T, w, h, dpr) {
   c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
   const g = c.getContext('2d');
   g.scale(dpr, dpr);
-  const rw0 = Math.max(9, Math.min(26, Math.min(w, h) * 0.055));
+  /* the road is a little wider than it was, so the (now much smaller) cars
+     have room to run three abreast and the circuit reads as a circuit */
+  const rw0 = Math.max(10, Math.min(30, Math.min(w, h) * 0.064));
   const basePad = Math.max(13, Math.min(w, h) * 0.05) + rw0 * 0.62;
   /* build the pit lane first: if it would run off the canvas the track is
      drawn a little smaller until the whole lane and its boxes fit */
@@ -199,7 +201,7 @@ function trackLayer(T, w, h, dpr) {
     g.fillStyle = 'rgba(239,230,210,0.42)';
     g.fillRect(0, 0, w, h);
   }
-  const rw = Math.max(9, Math.min(26, Math.min(w, h) * 0.055));
+  const rw = Math.max(10, Math.min(30, Math.min(w, h) * 0.064));
   // road: ink edge then paper surface
   const line = (lw, col) => {
     g.beginPath();
@@ -238,6 +240,54 @@ function trackLayer(T, w, h, dpr) {
     g.moveTo(X - nx * d, Y - ny * d); g.lineTo(X - nx * (d + rw * 0.24), Y - ny * (d + rw * 0.24));
     g.stroke();
   }
+  /* ---- boost zones: glow chevrons painted down each long straight ----
+     a pass on a straight is where the cheap thrill is, so the straight says so */
+  if (T.zones && T.zones.length) {
+    T.zones.forEach(q => {
+      /* a warm dashed strip down the middle of the straight, with a few
+         chevrons on it: it says "boost here" without turning the road into
+         hazard tape */
+      g.save();
+      g.beginPath();
+      const steps = clamp(Math.round(q.len * p.sc / 2.2), 2, 220);
+      for (let k2 = 0; k2 <= steps; k2++) {
+        const i = idxOf(T, q.s0 + q.len * k2 / steps);
+        const X = p.px(T.x[i]), Y = p.py(T.y[i]);
+        if (k2 === 0) g.moveTo(X, Y); else g.lineTo(X, Y);
+      }
+      g.strokeStyle = 'rgba(217,154,43,0.30)';
+      g.lineWidth = Math.max(1.4, rw * 0.11);
+      g.setLineDash([5, 9]);
+      g.lineCap = 'butt';
+      g.stroke();
+      g.setLineDash([]);
+      g.restore();
+      const pxStep = Math.max(44, rw * 3.0);
+      const stepM = pxStep / Math.max(0.0001, p.sc);
+      for (let d = stepM * 0.5; d < q.len - stepM * 0.2; d += stepM) {
+        const i = idxOf(T, (q.s0 + d) % T.len);
+        const X = p.px(T.x[i]), Y = p.py(T.y[i]);
+        const ang = Math.atan2(T.hy[i], T.hx[i]);
+        const cwid = rw * 0.19, clen = rw * 0.22;
+        g.save();
+        g.translate(X, Y); g.rotate(ang);
+        g.lineJoin = 'miter';
+        g.lineCap = 'butt';
+        g.strokeStyle = 'rgba(217,154,43,0.50)';
+        g.lineWidth = Math.max(1.1, rw * 0.065);
+        for (let k2 = 0; k2 < 2; k2++) {
+          const ox = (k2 - 0.5) * clen * 1.35;
+          g.beginPath();
+          g.moveTo(ox - clen * 0.5, -cwid);
+          g.lineTo(ox + clen * 0.55, 0);
+          g.lineTo(ox - clen * 0.5, cwid);
+          g.stroke();
+        }
+        g.restore();
+      }
+    });
+  }
+
   /* ---- pit lane: pale bypass, wall on the track side, a row of boxes ---- */
   const lanePath = (lw, col, dash, shrink) => {
     g.beginPath();
@@ -276,7 +326,7 @@ function trackLayer(T, w, h, dpr) {
   pit.boxes.forEach((b, i) => {
     const d = pit.laneW / 2;
     const ox = b.X + b.nx * d, oy = b.Y + b.ny * d;
-    const wid = rw * 0.62, dep = rw * 0.46;
+    const wid = rw * 0.74, dep = rw * 0.44;
     const tx = Math.cos(b.ang), ty = Math.sin(b.ang);
     const ax = ox - tx * wid / 2, ay = oy - ty * wid / 2;
     g.beginPath();
@@ -374,15 +424,24 @@ function drawCarTop(g, x, y, ang, L, W, col, shape, isPlayer, halo, fx) {
     });
   }
   // push: two exhaust flames and speed lines trailing behind the tail
+  // (nitro burns blue, the ordinary push burns orange)
   if (f && f.boost && !halo) {
     const fl = (f.t || 0);
     const flick = 0.72 + 0.28 * Math.sin(fl * 26 + (f.seed || 0));
-    const flen = Math.max(3.5, L * 0.46) * flick;
+    const nitro = !!f.nitro;
+    const flen = Math.max(3.2, L * (nitro ? 0.66 : 0.46)) * flick;
     [-hw * 0.42, hw * 0.42].forEach((yy, k) => {
       const grd = g.createLinearGradient(-hl, yy, -hl - flen, yy);
-      grd.addColorStop(0, 'rgba(255,214,110,0.95)');
-      grd.addColorStop(0.45, 'rgba(230,140,40,0.75)');
-      grd.addColorStop(1, 'rgba(207,58,43,0)');
+      if (nitro) {
+        grd.addColorStop(0, 'rgba(226,250,255,0.98)');
+        grd.addColorStop(0.35, 'rgba(96,206,255,0.88)');
+        grd.addColorStop(0.72, 'rgba(58,120,240,0.55)');
+        grd.addColorStop(1, 'rgba(96,60,210,0)');
+      } else {
+        grd.addColorStop(0, 'rgba(255,214,110,0.95)');
+        grd.addColorStop(0.45, 'rgba(230,140,40,0.75)');
+        grd.addColorStop(1, 'rgba(207,58,43,0)');
+      }
       g.fillStyle = grd;
       g.beginPath();
       g.moveTo(-hl * 0.96, yy - hw * 0.24);
@@ -390,7 +449,7 @@ function drawCarTop(g, x, y, ang, L, W, col, shape, isPlayer, halo, fx) {
       g.lineTo(-hl * 0.96, yy + hw * 0.24);
       g.closePath(); g.fill();
     });
-    g.strokeStyle = 'rgba(255,236,190,0.55)';
+    g.strokeStyle = nitro ? 'rgba(190,240,255,0.72)' : 'rgba(255,236,190,0.55)';
     g.lineWidth = 0.9;
     for (let k = 0; k < 3; k++) {
       const yy = (k - 1) * hw * 0.55;
@@ -532,9 +591,10 @@ function drawBanner(g, R, w, h) {
   const hh = bannerBand(h);
   g.save();
   g.globalAlpha = Math.min(1, a * 1.7);
-  g.fillStyle = 'rgba(27,23,18,0.84)';
+  g.fillStyle = R.banner.kind === 'fast' ? 'rgba(104,58,176,0.94)'
+    : R.banner.kind === 'combo' ? 'rgba(168,120,20,0.94)' : 'rgba(27,23,18,0.84)';
   g.fillRect(0, 0, w, hh);
-  g.fillStyle = PAL.gold;
+  g.fillStyle = R.banner.kind === 'fast' ? PAL.cream : PAL.gold;
   g.fillRect(0, hh - 2, w, 2);
   g.fillStyle = PAL.cream;
   g.font = '700 ' + Math.round(hh * 0.60) + 'px PWNum, Oswald, sans-serif';
@@ -588,7 +648,7 @@ function drawParts(g, R, p, rw) {
     const k = age / q.life;
     const idx = idxOf(T, q.s);
     const nx = -T.hy[idx], ny = T.hx[idx];
-    const off = (q.lane || 0) * rw * 0.78 + (q.off || 0);
+    const off = clamp((q.lane || 0) * rw * 0.44, -rw * 0.5, rw * 0.5) + (q.off || 0) * 0.7;
     const X = p.px(T.x[idx]) + nx * off;
     const Y = p.py(T.y[idx]) + ny * off;
     const ang = Math.atan2(T.hy[idx], T.hx[idx]);
@@ -634,7 +694,7 @@ function drawParts(g, R, p, rw) {
   }
 }
 
-/* PASS! / ▲1 rising over the point of the move */
+/* PASS! / 2x COMBO! / BOOST! rising over the point of the move */
 function drawPops(g, R, p) {
   const pops = R.pops;
   if (!pops || !pops.length) return;
@@ -645,20 +705,22 @@ function drawPops(g, R, p) {
     const k = age / q.life;
     const idx = idxOf(R.T, q.s);
     const nx = -R.T.hy[idx], ny = R.T.hx[idx];
-    const X = p.px(R.T.x[idx]) + nx * (q.off || 0);
-    const Y = p.py(R.T.y[idx]) + ny * (q.off || 0) - 16 - k * 14;
+    const X0 = p.px(R.T.x[idx]) + nx * (q.off || 0) * 0.5;
+    const Y = p.py(R.T.y[idx]) + ny * (q.off || 0) * 0.5 - 13 - (q.dy || 0) - k * 14;
+    const big = !!q.big;
+    const X = R._cvW ? clamp(X0, big ? 56 : 26, R._cvW - (big ? 56 : 26)) : X0;
     g.save();
     g.globalAlpha = k < 0.15 ? k / 0.15 : 1 - (k - 0.15) / 0.85;
     g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.font = '700 11px PWNum, Oswald, sans-serif';
-    g.lineWidth = 3; g.strokeStyle = 'rgba(27,23,18,0.9)';
+    g.font = '700 ' + (big ? 13 : 10) + 'px PWNum, Oswald, sans-serif';
+    g.lineWidth = big ? 3.4 : 3; g.strokeStyle = 'rgba(27,23,18,0.9)';
     g.strokeText(q.text, X, Y);
     g.fillStyle = q.col || PAL.gold;
     g.fillText(q.text, X, Y);
     if (q.sub) {
-      g.font = '700 7.5px PWNum, Oswald, sans-serif';
-      g.lineWidth = 2.4; g.strokeText(q.sub, X, Y + 10);
-      g.fillStyle = PAL.cream; g.fillText(q.sub, X, Y + 10);
+      g.font = '700 ' + (big ? 8 : 7.5) + 'px PWNum, Oswald, sans-serif';
+      g.lineWidth = 2.4; g.strokeText(q.sub, X, Y + (big ? 11 : 10));
+      g.fillStyle = PAL.cream; g.fillText(q.sub, X, Y + (big ? 11 : 10));
     }
     g.restore();
   }
@@ -674,7 +736,13 @@ function drawRace(cv, R, tNow, dpr) {
   g.clearRect(0, 0, w, h);
   g.drawImage(L.c, 0, 0, w, h);
   const rw = L.rw;
-  const carW = clamp(rw * 2.05, 21, 31);
+  R._cvW = w; R._cvH = h;
+  /* the car is now smaller than the road is wide: the track reads as a track
+     and a pack runs down it instead of filling it up */
+  const carW = clamp(rw * 0.88, 10, 16);
+  /* a narrower body: two cars really do sit side by side on the asphalt, and
+     the length-to-width ratio reads like a racer instead of a brick */
+  const carHalf = carW * 0.25;
 
   // rain overlay
   if (R.weather.wet > 0.05) {
@@ -727,43 +795,47 @@ function drawRace(cv, R, tNow, dpr) {
   for (const c of sorted) {
     if (c.dnf) continue;
     const col = c.isPlayer ? PAL.red : c.col;
-    const ch = carW * 0.5;
+    const ch = carW * 0.40;
     /* a car being serviced is drawn on the pit lane, where it really is —
        rolling to its box, stopped in it, pulling out again */
     if (c.pitT > 0 && L.pit) {
       const q = pitPose(L.pit, c.pitU != null ? c.pitU : 0);
       const inBox = c.pitProg != null && c.pitProg > 0.30 && c.pitProg < 0.76;
-      drawCarTop(g, q.X, q.Y, q.ang, carW * 0.90, ch * 1.06, col, c.body, c.isPlayer, false, carFx(c));
+      drawCarTop(g, q.X, q.Y, q.ang, carW * 0.86, carW * 0.42, col, c.body, c.isPlayer, false, carFx(c));
       c._X = q.X; c._Y = q.Y; c._ang = q.ang;
       g.save();
+      const bw2 = Math.max(13, carW * 0.95);
       g.fillStyle = inBox ? PAL.gold : PAL.ink;
-      g.fillRect(q.X - 8, q.Y - carW * 0.58, 16, 8);
+      g.fillRect(q.X - bw2 / 2, q.Y - carW * 0.62, bw2, 7);
       g.fillStyle = inBox ? PAL.ink : PAL.cream;
-      g.font = '700 6px PWNum, Oswald, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.fillText(inBox ? 'PIT' : 'IN', q.X, q.Y - carW * 0.58 + 4);
+      g.font = '700 5.5px PWNum, Oswald, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(inBox ? 'PIT' : 'IN', q.X, q.Y - carW * 0.62 + 3.6);
       g.restore();
       continue;
     }
     const i = idxOf(T, c.s);
     const nx = -T.hy[i], ny = T.hx[i];
-    // draw-only jersey offset so cars in the same lane stay visually apart
-    const stagger = ((c.num % 3) - 1) * rw * 0.20;
-    const off = c.lane * rw * 0.78 + stagger;
+    /* draw-only jersey offset so cars in the same lane stay visually apart.
+       lane + stagger stays inside 0.55 road-widths, so even three abreast
+       through a corner sit on the asphalt */
+    const stagger = ((c.num % 3) - 1) * rw * 0.055;
+    const off = clamp(c.lane * rw * 0.26 + stagger, -rw * 0.30, rw * 0.30);
     const X = p.px(T.x[i]) + nx * off;
     const Y = p.py(T.y[i]) + ny * off;
     const ang = Math.atan2(T.hy[i], T.hx[i]);
     c._X = X; c._Y = Y; c._ang = ang; c._off = off;
     // shadow
     g.save();
-    g.globalAlpha = 0.22; g.fillStyle = PAL.ink;
-    g.beginPath(); g.ellipse(X + 1, Y + ch * 0.30, carW * 0.44, ch * 0.34, ang, 0, 6.283); g.fill();
+    g.globalAlpha = 0.20; g.fillStyle = PAL.ink;
+    g.beginPath(); g.ellipse(X + 0.8, Y + ch * 0.34, carW * 0.42, ch * 0.30, ang, 0, 6.283); g.fill();
     g.restore();
-    // cream halo: in a pack the silhouettes still separate from the road
-    drawCarTop(g, X, Y, ang, carW * 1.09, ch * 1.24 * 1.28, col, c.body, c.isPlayer, true);
-    drawCarTop(g, X, Y, ang, carW, ch * 1.24, col, c.body, c.isPlayer, false, carFx(c));
-    const near = R.cars.some(o => o !== c && !o.dnf && Math.abs(progOf(R, o) - progOf(R, c)) < 30);
-    if (near || c.isPlayer) badges.push({ c, X, Y, carW, col, nx, ny, rw, near });
-    if (c.isPlayer) {
+    // a thin cream rim only when there is traffic right there: at this size a
+    // full halo turns a car into a white blob
+    const near = R.cars.some(o => o !== c && !o.dnf && Math.abs(progOf(R, o) - progOf(R, c)) < 26);
+    if (near) drawCarTop(g, X, Y, ang, carW * 1.07, ch * 1.16, col, c.body, c.isPlayer, true);
+    drawCarTop(g, X, Y, ang, carW, ch * 1.10, col, c.body, c.isPlayer, false, carFx(c));
+    const nearB = R.cars.some(o => o !== c && !o.dnf && Math.abs(progOf(R, o) - progOf(R, c)) < 30);
+    if ((nearB && R.phase !== 'grid') || c.isPlayer) badges.push({ c, X, Y, carW, col, nx, ny, rw, near });    if (c.isPlayer) {
       g.save();
       g.strokeStyle = PAL.ink; g.lineWidth = 1.4;
       g.beginPath(); g.arc(X, Y, carW * 0.22, 0, 6.283); g.stroke();
@@ -794,33 +866,54 @@ function drawRace(cv, R, tNow, dpr) {
   for (const b of badges) {
     const txt = String(b.c.num);
     const side = (b.c.num % 2) ? 1 : -1;
-    const d = b.rw * 0.85;
+    const d = b.rw * 0.62;
     let bx = b.X + b.nx * side * d;
     let by = b.Y + b.ny * side * d + (b.c.num % 3) * 2.5 - 3;
     bx = clamp(bx, 10, w - 10);
     by = clamp(by, 12, h - 6);
-    if (placed.some(q => Math.abs(q[0] - bx) < 12 && Math.abs(q[1] - by) < 9)) continue;
+    if (placed.some(q => Math.abs(q[0] - bx) < 11 && Math.abs(q[1] - by) < 8)) continue;
     placed.push([bx, by]);
-    const bw = txt.length > 1 ? 14 : 10;
+    const bw = txt.length > 1 ? 12 : 9;
     g.save();
     g.strokeStyle = 'rgba(27,23,18,0.45)'; g.lineWidth = 0.8;
     g.beginPath(); g.moveTo(b.X, b.Y); g.lineTo(bx, by); g.stroke();
     // compound dot beside the number, so the tyre is readable from the badge too
     const tc = TIRE[b.c.tyre.comp] ? TIRE[b.c.tyre.comp].color : PAL.gold;
-    g.fillStyle = tc; g.strokeStyle = PAL.ink; g.lineWidth = 0.7;
-    g.beginPath(); g.arc(bx - bw / 2 - 3.4, by - 1, 2.4, 0, 6.283); g.fill(); g.stroke();
+    g.fillStyle = tc; g.strokeStyle = PAL.ink; g.lineWidth = 0.6;
+    g.beginPath(); g.arc(bx - bw / 2 - 2.8, by - 1, 2.0, 0, 6.283); g.fill(); g.stroke();
     g.fillStyle = b.c.isPlayer ? PAL.red : PAL.cream;
-    g.fillRect(bx - bw / 2, by - 6, bw, 10);
-    g.strokeStyle = PAL.ink; g.lineWidth = 0.9;
-    g.strokeRect(bx - bw / 2, by - 6, bw, 10);
+    g.fillRect(bx - bw / 2, by - 5, bw, 8);
+    g.strokeStyle = PAL.ink; g.lineWidth = 0.8;
+    g.strokeRect(bx - bw / 2, by - 5, bw, 8);
     g.fillStyle = b.c.isPlayer ? PAL.cream : PAL.ink;
-    g.font = '700 7px PWNum, Oswald, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
-    g.fillText(txt, bx, by + 2);
+    g.font = '700 6px PWNum, Oswald, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+    g.fillText(txt, bx, by + 1.4);
     g.restore();
   }
   // skid marks, smoke, sparks, and the pass pop-ups over the cars
   drawParts(g, R, p, rw);
   drawPops(g, R, p);
+  /* nitro: pale streaks raking in from the edges while the boost burns */
+  if (me.boostT > 0) {
+    const bk = clamp(me.boostT / 2.2, 0, 1);
+    const rnd0 = mulberry32(Math.floor(tNow * 22) + 7);
+    g.save();
+    g.globalAlpha = 0.16 + 0.40 * bk;
+    g.strokeStyle = 'rgba(150,225,255,0.95)';
+    g.lineCap = 'round';
+    for (let i = 0; i < 26; i++) {
+      const a0 = rnd0() * 6.283;
+      const rx = w * (0.34 + rnd0() * 0.30), ry = h * (0.30 + rnd0() * 0.30);
+      const x0 = w / 2 + Math.cos(a0) * rx, y0 = h / 2 + Math.sin(a0) * ry;
+      const len = 14 + rnd0() * 46;
+      g.lineWidth = 1 + rnd0() * 1.7;
+      g.beginPath();
+      g.moveTo(x0, y0);
+      g.lineTo(x0 + Math.cos(a0) * len, y0 + Math.sin(a0) * len * (ry / Math.max(1, rx)));
+      g.stroke();
+    }
+    g.restore();
+  }
 
   // pass ring around my car
   const now = (typeof performance !== 'undefined' ? performance.now() : 0);
@@ -839,17 +932,27 @@ function drawRace(cv, R, tNow, dpr) {
       g.restore();
     } else R.highlight = null;
   }
-  if (R.phase === 'grid') {
-    const n = Math.max(1, Math.ceil(3 - (R.gridT || 0) / Math.max(1, R.timeScale)));
+  if (R.phase === 'grid' || (R.goT != null && (R.t - R.goT) < 1.0)) {
+    /* five F1 start lamps over the grid: they light one by one, then go out */
+    const lit = R.phase === 'grid' ? (R.lightsLit || 0) : 0;
+    const bw = Math.min(w * 0.46, 150), bh = clamp(h * 0.085, 18, 28);
+    const bx = (w - bw) / 2, by = 4;
     g.save();
-    g.fillStyle = 'rgba(27,23,18,0.55)'; g.fillRect(0, 0, w, h);
-    g.fillStyle = PAL.cream;
-    g.font = '700 ' + Math.round(Math.min(w, h) * 0.30) + 'px PWNum, Oswald, sans-serif';
-    g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText(String(n), w / 2, h / 2);
-    g.font = '700 10px PWNum, Oswald, sans-serif';
-    g.fillStyle = PAL.gold;
-    g.fillText('GET READY', w / 2, h / 2 + Math.min(w, h) * 0.22);
+    g.globalAlpha = R.phase === 'grid' ? 1 : Math.max(0, 1 - (R.t - R.goT) / 1.0);
+    g.fillStyle = 'rgba(27,23,18,0.90)';
+    g.fillRect(bx, by, bw, bh);
+    g.strokeStyle = PAL.ink; g.lineWidth = 2; g.strokeRect(bx, by, bw, bh);
+    g.fillStyle = PAL.gold; g.fillRect(bx, by - 2.4, bw, 2.4);
+    const n5 = 5, gap5 = bw / (n5 + 1), r5 = Math.min(gap5 * 0.42, bh * 0.33);
+    for (let i = 0; i < n5; i++) {
+      const cx = bx + gap5 * (i + 1), cy = by + bh / 2;
+      g.beginPath(); g.arc(cx, cy, r5, 0, 6.283);
+      g.fillStyle = i < lit ? '#ff3b28' : 'rgba(248,241,222,0.14)';
+      if (i < lit) { g.shadowColor = '#ff5a3c'; g.shadowBlur = 10; }
+      g.fill();
+      g.shadowBlur = 0;
+      g.strokeStyle = 'rgba(27,23,18,0.85)'; g.lineWidth = 1.1; g.stroke();
+    }
     g.restore();
   }
   // sparks / events
@@ -872,6 +975,46 @@ function drawRace(cv, R, tNow, dpr) {
       g.restore();
     }
   }
+  /* finish flourish: confetti over the track and a few firework bursts */
+  if (R.confettiAt) {
+    const wnow = (typeof performance !== 'undefined' ? performance.now() : 0);
+    const age = (wnow - R.confettiAt) / 1000;
+    if (age >= 0 && age < 3.6) {
+      const rndc = mulberry32(20261211);
+      const cols = [PAL.red, PAL.gold, PAL.teal, PAL.cream, '#7a5cd0'];
+      g.save();
+      for (let i = 0; i < 96; i++) {
+        const x0 = rndc() * w, sp = 70 + rndc() * 150, drift = (rndc() - 0.5) * 80;
+        const ph = rndc() * 6.283;
+        const x = x0 + drift * age + Math.sin(age * 3.1 + ph) * 9;
+        const y = -14 + sp * age + 210 * age * age;
+        if (y > h + 14 || x < -14 || x > w + 14) continue;
+        g.save();
+        g.translate(x, y); g.rotate(age * (2 + (i % 5)) + ph);
+        g.globalAlpha = clamp(1.2 - age / 3.2, 0, 1);
+        g.fillStyle = cols[i % cols.length];
+        g.fillRect(-3, -5, 6, 10);
+        g.restore();
+      }
+      for (let f = 0; f < 3; f++) {
+        const k = (age - (0.25 + f * 0.42)) / 0.9;
+        if (k < 0 || k > 1) continue;
+        const fx2 = w * (0.22 + f * 0.28), fy2 = h * (0.28 + (f % 2) * 0.13);
+        g.strokeStyle = cols[(f + 1) % cols.length];
+        g.globalAlpha = 1 - k;
+        g.lineWidth = 2;
+        for (let s2 = 0; s2 < 12; s2++) {
+          const a2 = s2 * 0.5236 + f;
+          const d0 = (1 - k) * 8 + k * 30, d1 = d0 + 6 + 10 * (1 - k);
+          g.beginPath();
+          g.moveTo(fx2 + Math.cos(a2) * d0, fy2 + Math.sin(a2) * d0);
+          g.lineTo(fx2 + Math.cos(a2) * d1, fy2 + Math.sin(a2) * d1);
+          g.stroke();
+        }
+      }
+      g.restore();
+    }
+  }
 }
 
 /* what the strip is showing right now — read by the draw code and by tests */
@@ -884,7 +1027,7 @@ function focusState(R) {
   return {
     me, other, lead, gapM, draft,
     gapS: gapM / Math.max(20, me.v || 40),
-    label: draft ? 'SLIPSTREAM' : (me.mode === 'attack' ? 'PUSH' : me.mode === 'save' ? 'ECO' : '')
+    label: me.boostT > 0 ? 'NITRO' : draft ? 'SLIPSTREAM' : (me.mode === 'attack' ? 'PUSH' : me.mode === 'save' ? 'ECO' : '')
   };
 }
 
@@ -951,15 +1094,21 @@ function drawFocus(cv, R, dpr) {
   // ---- my car
   const myX = w * 0.035;
   drawCarSide(g, myX, baseY - carH, carW, carH, PAL.red, me.body);
-  // exhaust flame while pushing
+  // exhaust flame while pushing (blue when the nitro is lit)
   if (me.boosting || me.mode === 'attack') {
     g.save();
     const fy = baseY - carH * 0.20;
-    const fl = (0.7 + 0.3 * Math.sin(R.t * 26)) * carH * 0.26;
+    const fl = (0.7 + 0.3 * Math.sin(R.t * 26)) * carH * (me.boostT > 0 ? 0.34 : 0.26);
     const grd = g.createLinearGradient(myX + carW * 0.03, 0, myX + carW * 0.03 - fl, 0);
-    grd.addColorStop(0, 'rgba(255,220,130,0.95)');
-    grd.addColorStop(0.5, 'rgba(230,140,40,0.7)');
-    grd.addColorStop(1, 'rgba(207,58,43,0)');
+    if (me.boostT > 0) {
+      grd.addColorStop(0, 'rgba(226,250,255,0.98)');
+      grd.addColorStop(0.45, 'rgba(96,206,255,0.82)');
+      grd.addColorStop(1, 'rgba(96,60,210,0)');
+    } else {
+      grd.addColorStop(0, 'rgba(255,220,130,0.95)');
+      grd.addColorStop(0.5, 'rgba(230,140,40,0.7)');
+      grd.addColorStop(1, 'rgba(207,58,43,0)');
+    }
     g.fillStyle = grd;
     g.beginPath();
     g.moveTo(myX + carW * 0.04, fy - carH * 0.10);
@@ -993,7 +1142,7 @@ function drawFocus(cv, R, dpr) {
   }
   if (st.label) {
     g.save();
-    g.fillStyle = st.label === 'SLIPSTREAM' ? PAL.gold : st.label === 'PUSH' ? '#ffb648' : 'rgba(120,190,215,0.95)';
+    g.fillStyle = st.label === 'SLIPSTREAM' ? PAL.gold : st.label === 'PUSH' ? '#ffb648' : st.label === 'NITRO' ? '#7ee2ff' : 'rgba(120,190,215,0.95)';
     g.font = '700 ' + Math.round(clamp(h * 0.135, 7, 10)) + 'px PWNum, Oswald, sans-serif';
     g.textAlign = 'center'; g.textBaseline = 'alphabetic';
     const cx = otherX != null ? (myX + carW * 1.0 + otherX) / 2 : w * 0.5;
