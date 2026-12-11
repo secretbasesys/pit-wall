@@ -26,9 +26,20 @@ with sync_playwright() as p:
     pg.click("[data-act='race-start']"); pg.wait_for_timeout(4000)
     chk("race running", pg.evaluate("APP.race.t") > 8, "t=%.1f" % pg.evaluate("APP.race.t"))
     chk("cars moving", pg.evaluate("APP.race.player.v") > 10)
+    # ---- v1.6: the casual layer is really in the deployed build
+    chk("nitro tank live", pg.evaluate("typeof APP.race.nitro === 'number'") is True)
+    chk("boost button in the call row", pg.query_selector("#cBoost") is not None)
+    chk("start lamps ran", pg.evaluate("typeof APP.race.lightsOutT === 'number'" ) is True)
+    chk("boost zones on the straights",
+        pg.evaluate("(APP.race.T.zones||[]).length") >= 1,
+        str(pg.evaluate("(APP.race.T.zones||[]).length")))
+    sc = pg.evaluate("""() => { const R = APP.race, cv = document.getElementById('map');
+        const L = trackLayer(R.T, cv.clientWidth, cv.clientHeight, APP.dpr || 1);
+        return {rw: L.rw, carW: clamp(L.rw * 0.88, 10, 16)}; }""")
+    chk("car fits the road", sc["carW"] <= sc["rw"], str(sc))
     pg.screenshot(path=ROOT + "/shots/live_race.png")
     pg.evaluate("()=>{const R=APP.race;let n=0;APP.paused=true;while(R.phase!=='done'&&n<60000){stepRace(R,0.05);n++;}}")
-    pg.wait_for_timeout(1200)
+    pg.wait_for_timeout(2800)
     chk("result", pg.query_selector(".resHero") is not None)
     pg.screenshot(path=ROOT + "/shots/live_result.png")
     chk("no console errors", len(errs) == 0, json.dumps(errs, ensure_ascii=False)[:300])
