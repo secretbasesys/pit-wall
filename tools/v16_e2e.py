@@ -254,6 +254,23 @@ CONFETTI_JS = r"""
 }
 """
 
+PAUSE_JS = r"""
+() => {
+  const R = APP.race;
+  APP.paused = true; RACEUI.sync(R);
+  const ov = document.getElementById('pauseOv');
+  const cs = getComputedStyle(ov);
+  const r = ov.getBoundingClientRect();
+  const hit = document.elementFromPoint(Math.round(r.x + r.width / 2), Math.round(r.y + 40));
+  const res = {on: ov.classList.contains('on'), z: +cs.zIndex,
+               hit: hit ? hit.tagName + '.' + hit.className : '',
+               startZ: +getComputedStyle(document.getElementById('cStart')).zIndex};
+  APP.paused = false; RACEUI.sync(R);
+  res.after = document.getElementById('pauseOv').classList.contains('on');
+  return res;
+}
+"""
+
 ANALYSIS_JS = r"""
 () => {
   localStorage.clear(); loadMeta();
@@ -347,6 +364,10 @@ def run(p, W, H):
     cf = pg.evaluate(CONFETTI_JS)
     chk(tag, "the flag is crossed", cf["finished"] == 1, str(cf))
     chk(tag, "confetti is thrown at the line", cf["confetti"] == 1 and cf["gain"] > 300, str(cf))
+
+    pz = pg.evaluate(PAUSE_JS)
+    chk(tag, "the pause overlay sits on top and closes", pz["on"] and pz["z"] >= 40 and
+        "pauseOv" in pz["hit"] and pz["startZ"] < pz["z"] and pz["after"] is False, str(pz))
 
     an = pg.evaluate(ANALYSIS_JS)
     chk(tag, "the nine gap rows still sum to the gap", an["ok"] and an["rows"] == 9 and an["diff"] < 0.001, str(an))
