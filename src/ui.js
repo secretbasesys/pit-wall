@@ -232,6 +232,10 @@ const UI = {
     const st = APP.setup;
     if (st.pit === 'zero' && !zeroPitAllowed(run)) st.pit = 'one';
     const wx = previewWeather(run, track, laps);
+    /* v1.8: the surface heat and the wind the race will be run in */
+    const cn = wx.cond || condFor((run.seed + run.round * 7919 + run.season * 131) >>> 0, track);
+    const cnWear = Math.round((cn.wearMul - 1) * 100);
+    const cnArrow = cn.wind === 'head' ? '⇠' : cn.wind === 'tail' ? '⇢' : cn.wind === 'cross' ? '⇅' : '·';
     const tgt = targetFor(run);
     const grace = cutGraceLeft(run);
     const rows = [
@@ -327,6 +331,17 @@ const UI = {
             <div class="radar">${radarCells(wx, 0, laps, wx.lapT, 7)}</div>
             <div class="wxSub">${wx.rainStart != null ? `레이스 중 비 · ${wx.rainStart}랩경 시작 → ${wx.rainEnd}랩경 그침 → 노면 마름` : (wx.type === 'cloud' ? '흐림 — 비는 없습니다' : '맑음 — 비 예보 없음')}</div>
           </div>
+          <div class="condStrip">
+            <div class="condHead"><b>오늘의 노면</b><span>비가 와도 이 변수는 그대로 걸립니다</span></div>
+            <div class="condRow">
+              <span class="condTag">노면</span><b>${cn.surf}℃</b><i>${condTempWord(cn.surf)}</i>
+              <em>타이어 마모 ${cnWear >= 0 ? '+' : '−'}${Math.abs(cnWear)}%</em>
+            </div>
+            <div class="condRow">
+              <span class="condTag">바람</span><b>${cnArrow} ${WIND[cn.wind].name}${cn.kph ? ' ' + cn.kph + 'km/h' : ''}</b><i>${WIND[cn.wind].desc}</i>
+            </div>
+            <div class="condAdv">${condAdvice(cn)}</div>
+          </div>
           <h2 class="sec">차고 <small>${esc(dr.name)} · ${won(run.money)} · 장착한 부품이 세팅 상한을 정합니다</small></h2>
           <div class="garage">${gar}</div>
           <div class="synList">
@@ -415,10 +430,15 @@ const UI = {
               <div class="pNum">GP</div>
               <div class="pName">${esc(gp.track.name)}</div>
               <canvas class="minimap" id="miniCv"></canvas>
-              <div class="pMeta"><span>${(gp.track.len / 1000).toFixed(1)} km</span><span>${gp.laps}랩</span><span class="${gp.weather.rain ? 'warn' : ''}">${gp.weather.rain ? '비' : '건조'}</span></div>
+              <div class="pMeta"><span>${(gp.track.len / 1000).toFixed(1)} km</span><span>${gp.laps}랩</span><span class="${gp.weather.rain ? 'warn' : ''}">${gp.weather.rain ? '비' : '건조'}${gp.cond ? ' · ' + gp.cond.surf + '℃' : ''}</span></div>
             </div>
           </div>
           <p class="blurb">${esc(gp.track.blurb)}</p>
+          ${gp.cond ? `<div class="condStrip tight">
+            <div class="condRow"><span class="condTag">노면</span><b>${gp.cond.surf}℃</b><i>${condTempWord(gp.cond.surf)}</i><em>마모 ${Math.round((gp.cond.wearMul - 1) * 100) >= 0 ? '+' : '−'}${Math.abs(Math.round((gp.cond.wearMul - 1) * 100))}%</em></div>
+            <div class="condRow"><span class="condTag">바람</span><b>${WIND[gp.cond.wind].name}${gp.cond.kph ? ' ' + gp.cond.kph + 'km/h' : ''}</b><i>${WIND[gp.cond.wind].desc}</i></div>
+            <div class="condAdv">${condAdvice(gp.cond)}</div>
+          </div>` : ''}
           <div class="gpLocks">${gp.mods.map(m => `<span>${esc(m.label)}</span>`).join('')}</div>
           <div class="goalBox ok">
             <div class="gBig">${gb && gb.best ? '오늘 최고 기록 ' + fmtTime(gb.best) : '오늘 첫 도전'}</div>
@@ -649,7 +669,8 @@ const UI = {
             <div class="resMeta">
               <div class="rmGap">${a ? `<b>${gapSign}${gapAbs}</b><span>초</span><i>· ${out.pos === 1 ? '2위와의 차' : '우승자와의 차'}</i>` : `<b>리타이어</b><i>· ${out.res && out.res.dnf ? esc(out.res.dnf.reason) : ''}</i>`}</div>
               <div class="rmLine"><b>+${out.pts}점</b> · 상금 ${won(out.prize)} · ★${out.trophies}</div>
-              <div class="rmLine">추월 <b>${out.passes || 0}</b>회${out.battleMax ? ` · 최장 접전 ${out.battleMax.toFixed(1)}초` : ''}</div>
+              <div class="rmLine">추월 <b>${out.passes || 0}</b>회 · 접전 <b>${(out.battles && out.battles.n) || 0}</b>회${out.battles && out.battles.n ? ` · 승 ${out.battles.w} / 패 ${out.battles.l}` : ''}${out.battleMax ? ` · 최장 ${out.battleMax.toFixed(1)}초` : ''}</div>
+              ${out.overtakeKing ? `<div class="rmKing">필드 추월왕 <b>${esc(out.overtakeKing.name)}</b> · ${out.overtakeKing.n}회${out.overtakeKing.isPlayer ? '<i>내가 최다 추월</i>' : ''}</div>` : ''}
               ${out.bonus ? `<div class="rmBonus">보너스 +${won(out.bonus)}<i>콤보 ${won(out.comboBonus || 0)} · 패스티스트 랩 ${won(out.fastestBonus || 0)}${out.passBonus ? ' · 최다 추월 ' + won(out.passBonus) : ''}</i></div>` : ''}
             </div>
           </div>
@@ -739,9 +760,10 @@ const UI = {
           </div>
           <div class="gpRes">
             <div><b>${gp.mods.map(m => esc(m.label)).join(' · ') || '제약 없음'}</b><span>오늘의 세팅 제약</span></div>
-            <div><b>${gp.weather.rain ? '비' : '건조'}</b><span>오늘의 날씨</span></div>
+            <div><b>${gp.weather.rain ? '비' : '건조'}${gp.cond ? ' · ' + gp.cond.surf + '℃' : ''}</b><span>오늘의 날씨</span></div>
             <div><b>${out.pos}</b><span>순위</span></div>
           </div>
+          ${out.res && out.res.battles ? `<p class="gpBtl">접전 <b>${out.res.battles.n}</b>회${out.res.battles.n ? ` · 승 ${out.res.battles.w} / 패 ${out.res.battles.l}` : ''}</p>` : ''}
           <h2 class="sec">오늘의 기록</h2>
           <div class="gpBest">
             <span>최고 ${out.best != null ? fmtTime(out.best) : '—'}</span>
@@ -967,9 +989,11 @@ function modText(mod) {
 }
 function fmtWx(R) {
   if (!R) return '';
-  if (R.weather.wet > 0.45) return '젖은 노면';
-  if (R.weather.wet > 0.15) return '노면 습함';
-  return '건조';
+  let t = '건조';
+  if (R.weather.wet > 0.45) t = '젖은 노면';
+  else if (R.weather.wet > 0.15) t = '노면 습함';
+  if (R.cond) t += ' · 노면 ' + R.cond.surf + '℃ · ' + WIND[R.cond.wind].name + (R.cond.kph ? ' ' + R.cond.kph + 'km/h' : '');
+  return t;
 }
 function whyNote(a, out) {
   if (!a) return '';
@@ -998,6 +1022,7 @@ function previewWeather(run, track, laps) {
   const w = rollWeather(rng, track, laps);
   const T = buildTrack(track);
   const spec = playerSpecOf(run);
+  w.cond = condFor(seed, track);
   const lpT = lapTime(T, spec.vmax, spec.mu * (track.corner || 1));
   w.lapT = lpT;
   w.wetNow = w.wetStart || 0;
@@ -1073,6 +1098,7 @@ const RACEUI = {
       let t = weatherLabel(W);
       if (W.rainStart != null && !W.raining && !W.stopped && p.lap < W.rainStart) t = '비 ' + (W.rainStart - p.lap) + '랩';
       else if (W.raining) t = '비';
+      else if (R.cond) t += ' ' + R.cond.surf + '℃';
       wx.textContent = t;
       wx.className = 'rWx ' + (W.wet > 0.24 || W.raining ? 'wet' : W.wet > 0.02 ? 'damp' : '') +
         ((R.weatherAlert && R.t - R.weatherAlert.t < 14) || (W.rainStart != null && !W.raining && !W.stopped && W.rainStart - p.lap <= 2) ? ' alert' : '');
@@ -1094,7 +1120,8 @@ const RACEUI = {
       const rbC = document.getElementById('rbCells');
       const rbN = document.getElementById('rWx2');
       if (rbT) rbT.textContent = radarNote(R.weather, p.lap);
-      if (rbN) rbN.textContent = weatherLabel(R.weather) + ' ' + Math.round(R.weather.wet * 100) + '%';
+      if (rbN) rbN.textContent = weatherLabel(R.weather) + ' ' + Math.round(R.weather.wet * 100) + '%' +
+        (R.cond ? ' · ' + WIND[R.cond.wind].name + (R.cond.kph ? ' ' + R.cond.kph : '') : '');
       if (rbC) rbC.innerHTML = radarCells(R.weather, p.lap, R.laps, R.lapPar || 40, 6);
     }
     // radio
@@ -1268,7 +1295,8 @@ const RACEUI = {
     if (bc) {
       const B = R.battle;
       const onB = !!(B && !p.dnf && R.phase !== 'grid');
-      bc.textContent = onB ? '⚔ ' + B.car.name + ' ' + B.gapS.toFixed(2) + '초 ' + (B.ahead ? '앞' : '뒤') : '';
+      bc.textContent = onB ? '⚔ ' + B.car.name + ' ' + B.gapS.toFixed(2) + '초 ' + (B.ahead ? '앞' : '뒤') +
+        (R.battleN ? ' · ' + R.battleW + '승' + R.battleL + '패' : '') : '';
       bc.classList.toggle('on', onB);
     }
     // hint

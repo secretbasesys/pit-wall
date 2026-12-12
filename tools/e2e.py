@@ -31,6 +31,13 @@ def run(p, W, H):
     chk(tag, "race target shown", pg.query_selector(".goalBox .gBig") is not None,
         pg.inner_text(".goalBox .gBig")[:40] if pg.query_selector(".goalBox .gBig") else "")
     chk(tag, "weather strip", pg.query_selector(".wxStrip") is not None)
+    # v1.8
+    chk(tag, "condition strip", pg.query_selector(".condStrip") is not None,
+        (pg.inner_text(".condStrip")[:60] if pg.query_selector(".condStrip") else ""))
+    chk(tag, "condition says surface + wind",
+        ("℃" in pg.inner_text(".condStrip")) and ("바람" in pg.inner_text(".condStrip")))
+    chk(tag, "synergy list nine", len(pg.query_selector_all(".synRow")) == 9,
+        str(len(pg.query_selector_all(".synRow"))))
     chk(tag, "garage slots", len(pg.query_selector_all(".garRow")) == 4,
         str(len(pg.query_selector_all(".garRow"))))
     chk(tag, "pit lock rule", pg.query_selector("[data-key='pit'][data-val='zero']") is not None)
@@ -53,6 +60,13 @@ def run(p, W, H):
     chk(tag, "fps>=55", fps >= 55, "%.1f" % fps)
     chk(tag, "tower full field", len(pg.query_selector_all("#tower li")) == 10,
         str(len(pg.query_selector_all("#tower li"))))
+    # v1.8: the board uses the body sans for names, not the condensed display
+    tf = pg.evaluate("()=>getComputedStyle(document.querySelector('.tower .tn')).fontFamily")
+    chk(tag, "board name in body sans", ("Apple SD Gothic" in tf or "Noto Sans" in tf or "Malgun" in tf), tf)
+    chk(tag, "race has conditions", pg.evaluate("!!(APP.race.cond && APP.race.cond.surf && APP.race.cond.wind)"))
+    wxTxt = pg.inner_text("#rWx")
+    chk(tag, "dry race chip shows heat", pg.evaluate("APP.race.weather.rainStart != null || document.getElementById('rWx').textContent.indexOf('℃') >= 0"), wxTxt)
+    chk(tag, "wind in weather row", pg.evaluate("()=>{const t=document.getElementById('rWx2').textContent;return t.length>0;}"))
     chk(tag, "weather radar row", pg.query_selector(".wxRow") is not None)
     chk(tag, "damage bar", pg.query_selector("#nDmgBar") is not None)
     box = pg.evaluate("""()=>{const f=document.querySelector('.focus');const r=f.getBoundingClientRect();
@@ -77,7 +91,8 @@ def run(p, W, H):
     chk(tag, "no h-overflow race", ov <= 0, str(ov))
     # --- result ---
     pg.evaluate("""()=>{const R=APP.race;let n=0;APP.paused=true;while(R.phase!=='done'&&n<60000){stepRace(R,0.05);n++;}}""")
-    pg.wait_for_timeout(1100)
+    # the flag waits for the confetti (1.7 s) before the result screen takes over
+    pg.wait_for_timeout(2300)
     chk(tag, "result", pg.query_selector(".resHero") is not None)
     pg.screenshot(path=f"{ROOT}/shots/e2e_{tag}_6result.png")
     ov2 = pg.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")
@@ -92,6 +107,13 @@ def run(p, W, H):
         acc = pg.evaluate("""()=>{const a=APP.pending.analysis;const s=a.rows.reduce((x,r)=>x+r.v,0);
           return [s, a.gap, Math.abs(s-a.gap)];}""")
         chk(tag, "rows sum == gap", acc[2] < 0.05, str(acc))
+    # v1.8: the fight record and the field's overtaker
+    bt = pg.evaluate("APP.pending.battles || null")
+    chk(tag, "battle record counted", bool(bt) and bt["n"] == bt["w"] + bt["l"], str(bt))
+    rm = pg.inner_text(".resHero .rmLine") if pg.query_selector(".resHero .rmLine") else ""
+    chk(tag, "result says fights", "접전" in pg.inner_text(".resHero"), rm)
+    chk(tag, "result names overtake king", pg.query_selector(".resHero .rmKing") is not None,
+        pg.inner_text(".resHero .rmKing") if pg.query_selector(".resHero .rmKing") else pg.inner_text(".resHero")[:80])
     chk(tag, "sponsor offers", len(pg.query_selector_all("[data-act='sign-sponsor']")) + len(pg.query_selector_all(".spNow")) >= 1)
     chk(tag, "driver market", len(pg.query_selector_all("[data-act='sign-driver']")) >= 1,
         str(len(pg.query_selector_all("[data-act='sign-driver']"))))
@@ -109,6 +131,10 @@ def run(p, W, H):
     pg.click("[data-act='title']"); pg.wait_for_timeout(250)
     pg.click("[data-act='codex']"); pg.wait_for_timeout(300)
     chk(tag, "codex", pg.query_selector(".cxRow") is not None)
+    pg.click(".tab[data-id='synergy']")
+    pg.wait_for_timeout(200)
+    chk(tag, "codex synergy nine", len(pg.query_selector_all(".cxRow")) == 9,
+        str(len(pg.query_selector_all(".cxRow"))))
     pg.click("[data-act='title']"); pg.wait_for_timeout(250)
     # --- daily grand prix ---
     pg.click("[data-act='gp']"); pg.wait_for_timeout(350)

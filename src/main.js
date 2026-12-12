@@ -438,7 +438,9 @@ function startRace(setup, opts) {
     playerEntry: { driver: driverById(run.driver), chassis: chassisById(run.chassis), teamName: '내 팀' },
     callPush: callsFor(setup).push, callSave: callsFor(setup).save,
     rivals: rivalEntries(run, opts.round != null ? opts.round : run.round).map((r, i) =>
-      Object.assign({}, r, { plan: rivalPlans(run, track, laps)[i] }))
+      Object.assign({}, r, { plan: rivalPlans(run, track, laps)[i] })),
+    /* v1.8: the surface heat and the wind are part of the race, from the seed */
+    cond: condFor(seed, track)
   };
   const R = createRace(cfg);
   R.fuelMul = sm0.fuel;
@@ -754,6 +756,11 @@ function finishRunRound(R) {
      leading the whole field is called out on top of it */
   const passBonus = res.dnf || myPasses < 4 ? 0 : myPasses >= 8 ? 700 : 300;
   const passKing = !res.dnf && myPasses >= 4 && myPasses >= otherMax;
+  /* v1.8: the field's top overtaker, player included — the rival you have to
+     answer next race. a tie goes to the player. */
+  const passTable = R.cars.map(c => ({ name: c.name, n: c.passes || 0, isPlayer: !!c.isPlayer }))
+    .sort((x, y) => (y.n - x.n) || (x.isPlayer === y.isPlayer ? 0 : x.isPlayer ? -1 : 1));
+  const overtakeKing = passTable.length && passTable[0].n > 0 ? passTable[0] : null;
   if (passBonus) R.bonusMoney = (R.bonusMoney || 0) + passBonus;
   R.passBonus = passBonus; R.passKing = passKing;
   const bonus = Math.round(R.bonusMoney || 0);
@@ -785,6 +792,8 @@ function finishRunRound(R) {
   run.round++;
   const out = { pos, pts, prize, trophies: tw, dnf: res.dnf, track, analysis, res, cutNote, sponsorOut, money: run.money, bonus, comboBonus: Math.round(R.comboBonus || 0), fastestBonus: Math.round(R.fastestBonus || 0),
     passBonus, passKing, passes: myPasses, battleMax: Math.round((R.battleMax || 0) * 10) / 10,
+    battles: { n: R.battleN || 0, w: R.battleW || 0, l: R.battleL || 0 },
+    overtakeKing, cond: R.cond || null,
     syn: (R.player.spec.syn || []).map(s => s.name) };
   run.lastResult = out;
   saveMeta(); saveRun();
@@ -942,7 +951,8 @@ function gpToday(d) {
     }
   }
   const rivals = makeRivals(mulberry32(seed + 77), 1, 'han');
-  return { key, seed, track, laps, weather, mods, rivals, chassis: 'coupe', driver: 'han' };
+  return { key, seed, track, laps, weather, mods, rivals, chassis: 'coupe', driver: 'han',
+    cond: condFor(seed, track) };
 }
 function gpBest(key) {
   return (APP.meta.gp && APP.meta.gp[key]) || null;

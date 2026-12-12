@@ -146,7 +146,20 @@ const SYNERGIES = [
   { id: 'corner', name: '코너 사냥', need: '다운포스 에어로 + 브레이크 냉각',
     desc: '코너 그립 +2.5%',
     eff: { muMul: 1.025 },
-    test: (m) => !!(m.aero && m.chassis && (m.aero.mod.aero || 0) >= 7 && m.chassis.id === 'c5') }
+    test: (m) => !!(m.aero && m.chassis && (m.aero.mod.aero || 0) >= 7 && m.chassis.id === 'c5') },
+  /* v1.8: the three slot pairs that had no package of their own */
+  { id: 'powergrip', name: '파워 그립', need: '고출력 엔진 + 와이드 휠',
+    desc: '코너 탈출 그립 +2% · 타이어 마모 +4%',
+    eff: { muMul: 1.02, wearMul: 1.04 },
+    test: (m) => !!(m.engine && m.tyre && (m.engine.mod.power || 0) >= 13 && m.tyre.id === 't5') },
+  { id: 'pitace', name: '피트 어택', need: '소프트 컴파운드 + 피트 크루 훈련',
+    desc: '피트 −0.9초 · 소프트 그립 +1.5%',
+    eff: { pitAdd: -0.9, softGrip: 0.015 },
+    test: (m) => !!(m.tyre && m.chassis && m.tyre.id === 't2' && m.chassis.id === 'c4') },
+  { id: 'cruise', name: '항속 세팅', need: '신뢰성 엔진 + 저마모 에어로',
+    desc: '연료 −5% · 고장 −15%',
+    eff: { fuelAdd: -0.05, dnfMul: 0.85 },
+    test: (m) => !!(m.engine && m.aero && (m.engine.mod.reliab || 0) > 0 && (m.aero.mod.wear || 0) <= -0.09) }
 ];
 function activeSynergies(parts) {
   const m = {};
@@ -223,6 +236,53 @@ const WEATHER = {
 };
 /* a battle is two cars within this many seconds of each other */
 const BATTLE_GAP = 0.5;
+
+/* ---- v1.8: the day's track conditions ----
+   even a dry race is not the same race twice. the surface is hot or cold
+   (tyre wear), and the wind decides whether the slipstream is a weapon or a
+   tax. both come from the race seed alone, so the setup screen and the race
+   always agree, and today's grand prix keeps one fixed condition set. ---- */
+const WIND = {
+  calm: { id: 'calm', name: '무풍', desc: '바람 없음' },
+  head: { id: 'head', name: '맞바람', desc: '직선 최고속 −0.6% · 슬립스트림 약화 · 연료 +4.5%' },
+  tail: { id: 'tail', name: '뒷바람', desc: '직선 최고속 +0.6% · 슬립스트림 강화 · 연료 −1.5%' },
+  cross: { id: 'cross', name: '옆바람', desc: '그립 −0.2% · 미끄러짐 위험 +12%' }
+};
+function condFor(seed, track) {
+  const rng = mulberry32(((seed >>> 0) ^ 0x9e3779b9) >>> 0);
+  const surf = 18 + Math.round(rng() * 28);          // 18 … 46 ℃
+  const wr = rng();
+  const wind = wr > 0.78 ? 'tail' : wr > 0.50 ? 'head' : wr > 0.36 ? 'cross' : 'calm';
+  const kph = wind === 'calm' ? 0 : 5 + Math.round(rng() * 17);
+  /* a hot surface takes more out of the tyre; a cold one lets it live */
+  const wearMul = 1 + (surf - 30) * 0.0065;
+  const w = WIND[wind];
+  return {
+    surf, wind, kph, wearMul,
+    vmaxMul: wind === 'head' ? 0.994 : wind === 'tail' ? 1.006 : wind === 'cross' ? 0.998 : 1,
+    muMul: wind === 'cross' ? 0.998 : 1,
+    fuelMul: wind === 'head' ? 1.045 : wind === 'tail' ? 0.985 : wind === 'cross' ? 1.010 : 1,
+    draftAdd: wind === 'head' ? -0.010 : wind === 'tail' ? 0.010 : 0,
+    spinMul: wind === 'cross' ? 1.12 : 1
+  };
+}
+function condTempWord(t) {
+  return t >= 40 ? '뜨거운 노면' : t >= 32 ? '따뜻한 노면' : t >= 25 ? '보통 노면' : '차가운 노면';
+}
+function condWearPct(c) { return Math.round((c.wearMul - 1) * 100); }
+/* the one line the pit wall reads out: what this surface and this wind ask of
+   the setup, so the choice forks before the race and not after it */
+function condAdvice(c) {
+  const hot = c.wearMul >= 1.035, cold = c.wearMul <= 0.985;
+  const tyre = hot ? '마모 ' + Math.round((c.wearMul - 1) * 100) + '% — 하드나 1정지로 버티는 쪽이, 소프트 2정지보다 오래 갑니다.'
+    : cold ? '마모 ' + Math.round((c.wearMul - 1) * 100) + '% — 차가운 노면이라 소프트가 오래 살아, 2정지도 값어치가 있습니다.'
+      : '노면이 무난해 어떤 컴파운드든 제 몫을 합니다.';
+  const wind = c.wind === 'head' ? '맞바람 — 직선형(직선 강화)의 이점이 줄고 연료가 더 듭니다.'
+    : c.wind === 'tail' ? '뒷바람 — 슬립스트림이 강해져 직선에서 붙는 쪽이 유리합니다.'
+      : c.wind === 'cross' ? '옆바람 — 다운포스와 단단한 섀시가 차를 붙잡아 줍니다.'
+        : '바람이 없어 공기 역학 변수는 없습니다.';
+  return tyre + ' ' + wind;
+}
 
 const SETUP_DEF = {
   engine: ['save', 'normal', 'attack'],     // 연비 / 표준 / 푸시
@@ -349,5 +409,8 @@ const RADIO = {
   rainNow: ['비가 시작됐습니다! 젖은 타이어로 갈아타야 합니다.', '빗방울입니다. 그립이 사라집니다.'],
   dryingSoon: ['비가 그칩니다 — 1랩이면 노면이 마르기 시작합니다.', '곧 마릅니다. 슬릭 타이밍을 재세요.'],
   dryNow: ['노면이 마릅니다. 슬릭으로 나가면 몇 초를 법니다.'],
-  battle: ['{n}와(과) 접전 — 붙어 있습니다.', '{n}가 바로 뒤에 붙었습니다. 라인을 지키세요.']
+  battle: ['{n}와(과) 접전 — 붙어 있습니다.', '{n}가 바로 뒤에 붙었습니다. 라인을 지키세요.'],
+  /* v1.8: how the fight ended, said once, only when it lasted */
+  battleWin: ['접전 승리 — {n}을(를) 막아냈습니다.', '자리를 지켰습니다. {n}을(를) 떼어냈습니다.'],
+  battleLost: ['접전 패 — {n}에게 자리를 내줬습니다.', '{n}에게 밀렸습니다. 다시 붙으세요.']
 };

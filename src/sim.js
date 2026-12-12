@@ -171,6 +171,10 @@ function createRace(cfg) {
     parts: [], pops: [], aiLog: [], playerPit: { lap: null }, lastAiCall: -99,
     /* v1.7: who the player is fighting right now, and how long it has lasted */
     battle: null, battleT: 0, battleMax: 0, weatherAlert: null,
+    /* v1.8: every fight that ended, and whether the player won it */
+    battleN: 0, battleW: 0, battleL: 0, battleLog: [], duel: null,
+    /* v1.8: the day's surface heat and wind */
+    cond: cfg.cond || (typeof condFor === 'function' ? condFor(cfg.seed, cfg.track) : null),
     /* v1.6 casual layer: a nitro tank the player fills by driving well, the
        combo counter, the fastest-lap purse, and the start lights */
     nitro: 0, combo: 0, comboT: -99, comboBonus: 0, fastestBonus: 0, bonusMoney: 0,
@@ -179,6 +183,18 @@ function createRace(cfg) {
     stats: { sc: 0, contact: 0, spins: 0, mistakes: 0, rain: 0, rivalDnf: 0, playerDnf: 0, scPits: 0, flips: 0 },
     lapPar: cfg.lapPar || 40
   };
+  /* the day's conditions hit every car the same way, so the race is fair and
+     the analysis still compares like with like */
+  if (state.cond) {
+    const cd = state.cond;
+    cars.forEach(c => {
+      c.spec.vmax *= cd.vmaxMul;
+      c.spec.mu *= cd.muMul || 1;
+      c.spec.wearRate *= cd.wearMul;
+      c.spec.fuelMod = (c.spec.fuelMod || 0) + (cd.fuelMul - 1);
+      c.spec.spinMul = (c.spec.spinMul || 1) * (cd.spinMul || 1);
+    });
+  }
   cars.forEach(c => { c.prevProg = c.prog; c.posHist = []; c.dmgHist = []; });
   // rival pit plans (shared with the pre-race prediction)
   cars.forEach((c, i) => {
@@ -498,7 +514,8 @@ function stepRace(R, dt) {
       (progOf(R, ahead) - progOf(R, c)) < 19);
     /* a boost zone down the straight is worth a little more in the tow */
     c.inZone = !!zoneAt(T, c.s);
-    const vmaxDraft = drafting ? vmaxBase * (c.inZone ? 1.044 : 1.028) : vmaxBase;
+    const dft = 1.028 + ((R.cond && R.cond.draftAdd) || 0);
+    const vmaxDraft = drafting ? vmaxBase * (c.inZone ? dft + 0.016 : dft) : vmaxBase;
     /* ---- the nitro tank: slipstream, lifting for the corners, and the
        boost zone itself pour charge back in (F1 Clash's power unit bar,
        made loud) ---- */
@@ -873,9 +890,12 @@ function stepRace(R, dt) {
   updateOrder(R);
 
   /* ---- v1.7: who is the player really fighting? a battle is a car within
-     half a second either way, and the board says so before you work it out ---- */
-  const wasB = R.battle && R.battle.car.id;
+     half a second either way, and the board says so before you work it out ----
+     v1.8: when the fight ends, the pit wall records who won it ---- */
+  const prevB = R.battle ? R.battle.car : null;
+  const wasB = prevB && prevB.id;
   R.battle = battleOf(R, wasB || null);
+  trackDuel(R, dt);
   if (R.battle) {
     R.battleT = (R.battleT || 0) + dt;
     if (R.battleT > (R.battleMax || 0)) R.battleMax = R.battleT;
@@ -947,6 +967,77 @@ function battleOf(R, keepId) {
   }
   return best;
 }
+/* a fight just ended: did the player come out of it ahead?
+   Only a real fight counts — the duel has to last DUEL_MIN seconds against the
+   car one place away, and a brush at the start line is not a result. Leaving
+   the track for the box is not a defeat either: you stopped, you did not lose
+   the place on merit, so that one is not counted either way. */
+const DUEL_MIN = 3.0;
+const DUEL_GRACE = 1.2;
+function trackDuel(R, dt) {
+  const p = R.player;
+  if (!p || p.dnf || p.finished) { R.duel = null; return; }
+  /* keep the fight with the same man while he stays one place away and within
+     reach: a third car squeezing between them, not a wobble in the gap, is
+     what ends it */
+  if (R.duel) {
+    const o = R.duel.car;
+    const near = !o.dnf && o.pitT <= 0 && Math.abs((o.pos || 0) - (p.pos || 0)) === 1 &&
+      Math.abs(progOf(R, o) - progOf(R, p)) / Math.max(20, Math.max(p.v || 0, o.v || 0)) <= BATTLE_GAP * 1.15;
+    if (near) { R.duel.dur += dt; R.duel.gapT = 0; return; }
+    R.duel.gapT = (R.duel.gapT || 0) + dt;
+    if (R.duel.gapT > DUEL_GRACE) { closeDuel(R, R.duel); R.duel = null; }
+    return;
+  }
+  const b = R.battle;
+  /* the launch and the first lap spreading out are not fights yet */
+  if (b && (p.lap || 0) >= 1 && b.gapS <= BATTLE_GAP * 0.84 &&
+    Math.abs((b.car.pos || 0) - (p.pos || 0)) === 1) {
+    R.duel = { car: b.car, startPos: p.pos, dur: 0, gapT: 0 };
+  }
+}
+function closeDuel(R, duel) {
+  const p = R.player, other = duel.car;
+  if (!other || p.dnf || p.finished || p.pitT > 0) return;
+  if ((duel.dur || 0) < DUEL_MIN) return;
+  let win;
+  if (other.dnf) win = true;
+  else if (other.pitT > 0) win = true;      // he blinked first and came in
+  else win = (p.pos || 99) < (other.pos || 99);
+  if (!R.battleLog) R.battleLog = [];
+  /* the same man, seconds after the last exchange: that is one fight picked
+     back up, not a new one — fold it so the count means something */
+  const last = R.battleLog[R.battleLog.length - 1];
+  if (last && last.name === other.name && R.t - last.t < 12) {
+    const wasWin = last.win;
+    last.dur = +(last.dur + duel.dur).toFixed(1);
+    last.win = win; last.lap = p.lap + 1; last.t = R.t;
+    if (wasWin !== win) {
+      if (wasWin) { R.battleW = Math.max(0, (R.battleW || 1) - 1); R.battleL = (R.battleL || 0) + 1; }
+      else { R.battleL = Math.max(0, (R.battleL || 1) - 1); R.battleW = (R.battleW || 0) + 1; }
+    }
+    if (last.dur > 3.0) resultPop(R, win, other);
+    return;
+  }
+  R.battleN = (R.battleN || 0) + 1;
+  if (win) R.battleW = (R.battleW || 0) + 1; else R.battleL = (R.battleL || 0) + 1;
+  R.battleLog.push({ name: other.name, win, dur: +duel.dur.toFixed(1), lap: p.lap + 1, t: R.t });
+  if (R.battleLog.length > 40) R.battleLog.shift();
+  if (duel.dur > 3.0) resultPop(R, win, other);
+}
+function resultPop(R, win, other) {
+  const p = R.player;
+  R.pops.push({
+    s: p.s, off: (p.lane || 0) * 18, text: win ? 'BATTLE WON' : 'BATTLE LOST',
+    sub: other.name, t: R.t, life: 2.4, col: win ? PAL.gold : PAL.red, dy: 10
+  });
+  while (R.pops.length > 8) R.pops.shift();
+  if (R.t - (R.lastBattleRadio || -99) > 7) {
+    R.lastBattleRadio = R.t;
+    R.radio.push({ lap: p.lap + 1, text: fmt(win ? RADIO.battleWin[0] : RADIO.battleLost[0], { n: other.name }) });
+  }
+}
+
 function findBehind(R, c, maxGap) {
   let best = null, bg = 1e9;
   const cp = progOf(R, c);
@@ -1100,7 +1191,8 @@ function finishRace(R) {
       comp: c.tyre.comp, laps: c.laps.length, isPlayer: c.isPlayer, dmg: Math.round(c.dmg)
     })),
     overtakes: R.overtakes, laps: R.laps,
-    passes: p.passes || 0, battleMax: R.battleMax || 0
+    passes: p.passes || 0, battleMax: R.battleMax || 0,
+    battles: { n: R.battleN || 0, w: R.battleW || 0, l: R.battleL || 0 }
   };
 }
 
