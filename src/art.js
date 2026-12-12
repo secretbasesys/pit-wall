@@ -1197,7 +1197,8 @@ function focusState(R) {
   return {
     me, other, lead, gapM, draft,
     gapS: gapM / Math.max(20, me.v || 40),
-    label: me.boostT > 0 ? 'NITRO' : draft ? 'SLIPSTREAM' : (me.mode === 'attack' ? 'PUSH' : me.mode === 'save' ? 'ECO' : '')
+    battle: !!R.battle,
+    label: me.boostT > 0 ? 'NITRO' : R.battle ? 'BATTLE' : draft ? 'SLIPSTREAM' : (me.mode === 'attack' ? 'PUSH' : me.mode === 'save' ? 'ECO' : '')
   };
 }
 
@@ -1312,7 +1313,7 @@ function drawFocus(cv, R, dpr) {
   }
   if (st.label) {
     g.save();
-    g.fillStyle = st.label === 'SLIPSTREAM' ? PAL.gold : st.label === 'PUSH' ? '#ffb648' : st.label === 'NITRO' ? '#7ee2ff' : 'rgba(120,190,215,0.95)';
+    g.fillStyle = st.label === 'BATTLE' ? PAL.red : st.label === 'SLIPSTREAM' ? PAL.gold : st.label === 'PUSH' ? '#ffb648' : st.label === 'NITRO' ? '#7ee2ff' : 'rgba(120,190,215,0.95)';
     g.font = '700 ' + Math.round(clamp(h * 0.135, 7, 10)) + 'px PWNum, Oswald, sans-serif';
     g.textAlign = 'center'; g.textBaseline = 'alphabetic';
     const cx = otherX != null ? (myX + carW * 1.0 + otherX) / 2 : w * 0.5;

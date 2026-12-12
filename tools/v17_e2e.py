@@ -92,7 +92,7 @@ COMBAT_JS = r"""
     oBtl: oLi ? oLi.classList.contains('btl') : false,
     badge: meLi ? (meLi.querySelector('.btlN') || {}).textContent : null,
     chip: chip.textContent, chipOn: chip.classList.contains('on'),
-    battleMax: +(R.battleMax||0).toFixed(1)};
+    battleMax: +(R.battleMax||0).toFixed(1), label: focusState(R).label};
   /* hysteresis: the man already in the fight stays a hair past 0.5 s */
   o.s = p.s + 25;
   R.battle = battleOf(R, o.id);
@@ -314,6 +314,7 @@ def run(p, W, H):
     chk(tag, "the battle badge shows the gap", cb["near"]["badge"] and float(cb["near"]["badge"]) <= 0.5, str(cb["near"]))
     chk(tag, "the battle chip names the rival", "⚔" in cb["near"]["chip"] and cb["near"]["battle"]["name"] in cb["near"]["chip"], str(cb["near"]))
     chk(tag, "the longest battle is measured", cb["near"]["battleMax"] >= 0, str(cb["near"]))
+    chk(tag, "the focus strip reads BATTLE", cb["near"]["label"] == "BATTLE", str(cb["near"]["label"]))
     chk(tag, "0.75 s away is no longer a battle", cb["far"]["battle"] is False and cb["far"]["meBtl"] is False and cb["far"]["chipOn"] is False, str(cb["far"]))
     chk(tag, "the man already in the fight is kept past 0.5 s", cb["kept"]["battle"] and cb["kept"]["same"], str(cb["kept"]))
     chk(tag, "a fresh rival at 0.55 s is not a new battle", cb["freshBattle"] is False, str(cb["freshBattle"]))
