@@ -93,8 +93,13 @@ COMBAT_JS = r"""
     badge: meLi ? (meLi.querySelector('.btlN') || {}).textContent : null,
     chip: chip.textContent, chipOn: chip.classList.contains('on'),
     battleMax: +(R.battleMax||0).toFixed(1)};
-  /* 26 m = 0.58 s: out of the battle window */
-  o.s = p.s + 26;
+  /* hysteresis: the man already in the fight stays a hair past 0.5 s */
+  o.s = p.s + 25;
+  R.battle = battleOf(R, o.id);
+  const kept = {battle: !!R.battle, same: !!(R.battle && R.battle.car === o)};
+  const fresh = battleOf(R);
+  /* 34 m = 0.75 s: out of the battle window */
+  o.s = p.s + 34;
   for (let k=0;k<2;k++) stepRace(R,0.05);
   RACEUI.sync(R);
   const meLi2=[...document.querySelectorAll('#tower li')].find(li=>li.classList.contains('me'));
@@ -131,7 +136,7 @@ COMBAT_JS = r"""
   R.parts.length=0; p.wear=0.2;
   for (let k=0;k<40;k++) stepRace(R,0.05);
   const cold=(R.parts||[]).filter(q=>q.kind==='tyresmoke').length;
-  return {near, far, cornerLvl:+cornerLvl.toFixed(2), straightLvl:+straightLvl.toFixed(2),
+  return {near, far, kept, freshBattle: !!fresh, cornerLvl:+cornerLvl.toFixed(2), straightLvl:+straightLvl.toFixed(2),
     stoppedLvl:+stoppedLvl.toFixed(2), noSpark, withSpark, sparkGain:withSpark-noSpark,
     draft, noTag, withTag, tagGain:withTag-noTag, smokes, cold};
 }
@@ -309,7 +314,9 @@ def run(p, W, H):
     chk(tag, "the battle badge shows the gap", cb["near"]["badge"] and float(cb["near"]["badge"]) <= 0.5, str(cb["near"]))
     chk(tag, "the battle chip names the rival", "⚔" in cb["near"]["chip"] and cb["near"]["battle"]["name"] in cb["near"]["chip"], str(cb["near"]))
     chk(tag, "the longest battle is measured", cb["near"]["battleMax"] >= 0, str(cb["near"]))
-    chk(tag, "0.58 s away is no longer a battle", cb["far"]["battle"] is False and cb["far"]["meBtl"] is False and cb["far"]["chipOn"] is False, str(cb["far"]))
+    chk(tag, "0.75 s away is no longer a battle", cb["far"]["battle"] is False and cb["far"]["meBtl"] is False and cb["far"]["chipOn"] is False, str(cb["far"]))
+    chk(tag, "the man already in the fight is kept past 0.5 s", cb["kept"]["battle"] and cb["kept"]["same"], str(cb["kept"]))
+    chk(tag, "a fresh rival at 0.55 s is not a new battle", cb["freshBattle"] is False, str(cb["freshBattle"]))
     chk(tag, "braking into a corner sparks", cb["cornerLvl"] > 0.2, str(cb["cornerLvl"]))
     chk(tag, "braking on a straight does not", cb["straightLvl"] == 0, str(cb["straightLvl"]))
     chk(tag, "a stopped car does not spark", cb["stoppedLvl"] == 0, str(cb["stoppedLvl"]))

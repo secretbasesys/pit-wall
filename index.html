@@ -2265,7 +2265,7 @@ function stepRace(R, dt) {
   /* ---- v1.7: who is the player really fighting? a battle is a car within
      half a second either way, and the board says so before you work it out ---- */
   const wasB = R.battle && R.battle.car.id;
-  R.battle = battleOf(R);
+  R.battle = battleOf(R, wasB || null);
   if (R.battle) {
     R.battleT = (R.battleT || 0) + dt;
     if (R.battleT > (R.battleMax || 0)) R.battleMax = R.battleT;
@@ -2318,7 +2318,10 @@ function progOf(R, c) { return c.lap * R.T.len + c.s; }
 /* the nearest car within BATTLE_GAP seconds of the player, either side.
    Nothing to do with the gap to the leader: it is the man you are actually
    racing, and it is what the timing board highlights. */
-function battleOf(R) {
+/* a little hysteresis on the car already in the fight: the gap jitters by a
+   few hundredths every frame, and a chip that blinks on and off at 0.50 s is
+   worse than no chip at all */
+function battleOf(R, keepId) {
   const p = R.player;
   if (!p || p.dnf || p.finished || p.pitT > 0) return null;
   const pp = progOf(R, p);
@@ -2327,7 +2330,8 @@ function battleOf(R) {
     if (o === p || o.dnf || o.finished || o.pitT > 0 || (o.ghostT || 0) > 0) continue;
     const d = Math.abs(progOf(R, o) - pp);
     const g = d / Math.max(20, Math.max(p.v || 0, o.v || 0));
-    if (g <= BATTLE_GAP && (!best || g < best.gapS)) {
+    const limit = (keepId && o.id === keepId) ? BATTLE_GAP * 1.12 : BATTLE_GAP;
+    if (g <= limit && (!best || g < best.gapS)) {
       best = { car: o, gapS: g, m: d, ahead: progOf(R, o) > pp };
     }
   }
