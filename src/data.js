@@ -273,9 +273,11 @@ function condWearPct(c) { return Math.round((c.wearMul - 1) * 100); }
 /* the one line the pit wall reads out: what this surface and this wind ask of
    the setup, so the choice forks before the race and not after it */
 function condAdvice(c) {
+  const wp = Math.round((c.wearMul - 1) * 100);
+  const wt = (wp >= 0 ? '+' : '−') + Math.abs(wp) + '%';
   const hot = c.wearMul >= 1.035, cold = c.wearMul <= 0.985;
-  const tyre = hot ? '마모 ' + Math.round((c.wearMul - 1) * 100) + '% — 하드나 1정지로 버티는 쪽이, 소프트 2정지보다 오래 갑니다.'
-    : cold ? '마모 ' + Math.round((c.wearMul - 1) * 100) + '% — 차가운 노면이라 소프트가 오래 살아, 2정지도 값어치가 있습니다.'
+  const tyre = hot ? '마모 ' + wt + ' — 하드나 1정지로 버티는 쪽이, 소프트 2정지보다 오래 갑니다.'
+    : cold ? '마모 ' + wt + ' — 차가운 노면이라 소프트가 오래 살아, 2정지도 값어치가 있습니다.'
       : '노면이 무난해 어떤 컴파운드든 제 몫을 합니다.';
   const wind = c.wind === 'head' ? '맞바람 — 직선형(직선 강화)의 이점이 줄고 연료가 더 듭니다.'
     : c.wind === 'tail' ? '뒷바람 — 슬립스트림이 강해져 직선에서 붙는 쪽이 유리합니다.'
