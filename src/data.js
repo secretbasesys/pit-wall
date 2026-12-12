@@ -119,6 +119,58 @@ const PARTS = [
   { id: 'c7', slot: 'chassis', name: '연료 탱크 확장', rar: 2, mod: { chassis: 1, fuel: -0.10 }, trait: '연료를 아껴 적재 · 피트 없이 완주' }
 ];
 
+/* ---- part synergies: two mounted parts that work together pay a bonus that
+   neither one has on its own. They share slots, so a garage really forks:
+   the soft-tyre package and the wet-master package cannot both be fitted. ---- */
+const SYNERGIES = [
+  { id: 'soft', name: '소프트 특화', need: '그립형 타이어 + 저마모 에어로',
+    desc: '소프트 그립 +3.5% · 소프트 마모 −10%',
+    eff: { softGrip: 0.035, softWear: -0.10 },
+    test: (m) => !!(m.tyre && m.aero && (m.tyre.mod.aero || 0) >= 4 && (m.tyre.mod.wear || 0) > 0 && (m.aero.mod.wear || 0) <= -0.09) },
+  { id: 'wet', name: '웨트 마스터', need: '내구 섀시 + 레인 마스터',
+    desc: '젖은 노면 그립 +6% · 스핀 −25%',
+    eff: { wetGrip: 0.06, spinMul: 0.75 },
+    test: (m) => !!(m.chassis && m.tyre && (m.chassis.mod.chassis || 0) >= 5 && m.tyre.id === 't4') },
+  { id: 'rocket', name: '직선 로켓', need: '고출력 엔진 + 로우 드래그',
+    desc: '최고속 +1.0% · 연료 +4%',
+    eff: { vmaxMul: 1.010, fuelAdd: 0.04 },
+    test: (m) => !!(m.engine && m.aero && (m.engine.mod.power || 0) >= 15 && (m.aero.mod.power || 0) > 0) },
+  { id: 'iron', name: '철벽', need: '강화 섀시 + 신뢰성 엔진',
+    desc: '고장 −30% · 접촉 손상 −12%',
+    eff: { dnfMul: 0.70, dmgMul: 0.88 },
+    test: (m) => !!(m.chassis && m.engine && (m.chassis.mod.chassis || 0) >= 8 && (m.engine.mod.reliab || 0) > 0) },
+  { id: 'long', name: '장거리 크루', need: '연료 탱크 + 저마모 에어로',
+    desc: '연료 −8% · 마모 −6%',
+    eff: { fuelAdd: -0.08, wearMul: 0.94 },
+    test: (m) => !!(m.chassis && m.aero && (m.chassis.mod.fuel || 0) <= -0.08 && (m.aero.mod.wear || 0) <= -0.09) },
+  { id: 'corner', name: '코너 사냥', need: '다운포스 에어로 + 브레이크 냉각',
+    desc: '코너 그립 +2.5%',
+    eff: { muMul: 1.025 },
+    test: (m) => !!(m.aero && m.chassis && (m.aero.mod.aero || 0) >= 7 && m.chassis.id === 'c5') }
+];
+function activeSynergies(parts) {
+  const m = {};
+  (parts || []).forEach(p => { if (p && p.slot && p.mod) m[p.slot] = p; });
+  return SYNERGIES.filter(s => { try { return s.test(m); } catch (e) { return false; } });
+}
+function synergyEffects(parts) {
+  const out = { vmaxMul: 1, wearMul: 1, muMul: 1, softGrip: 0, softWear: 0, wetGrip: 0,
+    spinMul: 1, dnfMul: 1, dmgMul: 1, fuelAdd: 0, pitAdd: 0, list: [] };
+  activeSynergies(parts).forEach(s => {
+    const e = s.eff || {};
+    out.vmaxMul *= e.vmaxMul || 1; out.wearMul *= e.wearMul || 1; out.muMul *= e.muMul || 1;
+    out.softGrip += e.softGrip || 0; out.softWear += e.softWear || 0; out.wetGrip += e.wetGrip || 0;
+    out.spinMul *= e.spinMul || 1; out.dnfMul *= e.dnfMul || 1; out.dmgMul *= e.dmgMul || 1;
+    out.fuelAdd += e.fuelAdd || 0; out.pitAdd += e.pitAdd || 0;
+    out.list.push(s);
+  });
+  return out;
+}
+/* the catalogue and one entry, for the screens and the tests (a function is
+   reachable from the page's global scope; a const is not) */
+function allSynergies() { return SYNERGIES; }
+function synergyById(id) { return SYNERGIES.find(s => s.id === id) || null; }
+
 const TRACKS = [
   { id: 'bay', name: '코발트 베이', bg: 'bg_bay', len: 3300, wear: 0.95, overtake: 1.15, corner: 1.0,
     rain: 20, unlock: 0, blurb: '긴 바닥 직선이 있는 해안 서킷. 엔진이 이긴다.',
@@ -166,8 +218,11 @@ const WEATHER = {
   clear: { id: 'clear', name: '맑음', icon: 'sun' },
   cloud: { id: 'cloud', name: '흐림', icon: 'cloud' },
   shower: { id: 'shower', name: '소나기', icon: 'rain' },
+  squall: { id: 'squall', name: '돌발 소나기', icon: 'rain' },
   storm: { id: 'storm', name: '폭우', icon: 'storm' }
 };
+/* a battle is two cars within this many seconds of each other */
+const BATTLE_GAP = 0.5;
 
 const SETUP_DEF = {
   engine: ['save', 'normal', 'attack'],     // 연비 / 표준 / 푸시
@@ -287,5 +342,12 @@ const RADIO = {
   /* rivals' moves, said out loud when they matter to the player */
   aiUnder: ['{n} 언더컷 피트인! 대응하려면 피트 인'],
   aiCover: ['{n} 대응 피트 — 커버하러 들어갑니다'],
-  aiSc: ['{n} 세이프티카에 피트인']
+  aiSc: ['{n} 세이프티카에 피트인'],
+  /* v1.7: the weather turning into a decision, and the man in front of you */
+  rainSoon: ['레이더에 소나기 — {n}랩 뒤 강한 비가 옵니다.', '{n}랩 뒤 비. 지금 들어가면 언더컷입니다.'],
+  squall: ['돌발 소나기! 노면이 순식간에 젖습니다 — 지금 결정하세요.', '앞이 보이지 않습니다. 소나기입니다! 타이어를 바꿔야 합니다.'],
+  rainNow: ['비가 시작됐습니다! 젖은 타이어로 갈아타야 합니다.', '빗방울입니다. 그립이 사라집니다.'],
+  dryingSoon: ['비가 그칩니다 — 1랩이면 노면이 마르기 시작합니다.', '곧 마릅니다. 슬릭 타이밍을 재세요.'],
+  dryNow: ['노면이 마릅니다. 슬릭으로 나가면 몇 초를 법니다.'],
+  battle: ['{n}와(과) 접전 — 붙어 있습니다.', '{n}가 바로 뒤에 붙었습니다. 라인을 지키세요.']
 };

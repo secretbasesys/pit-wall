@@ -10,6 +10,7 @@ function mulberry32(a) {
   };
 }
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : 0);
 
 function gripWear(w) {
   return 1 - 0.30 * Math.pow(clamp(w, 0, 1.4), 1.5);
@@ -70,17 +71,23 @@ function carSpec(chassis, parts, driver) {
     if (p.id === 't4') wetAdd = 0.08;
   });
   const dr = driver;
-  const vmax = 62 + power * 0.20 + (dr.pace - 60) * 0.05;
-  const mu = 1.14 + aero * 0.0052 + (dr.pace - 60) * 0.0006;
-  const wearRate = 0.217 * (1 + (60 - chas) * 0.005) * (1 - (dr.smooth - 60) * 0.0035) + wearAdd * 0.10;
-  const pitTime = clamp(13.0 + pitAdd, 9, 22);
-  const dnf = clamp((0.055 - (chas - 50) * 0.0009) * reliabMul - (dr.id === 'park' ? 0.012 : 0), 0.006, 0.10);
+  /* ---- v1.7: mounted parts can pay a synergy on top of their own numbers ---- */
+  const syn = synergyEffects(parts);
+  const vmax = (62 + power * 0.20 + (dr.pace - 60) * 0.05) * syn.vmaxMul;
+  const mu = (1.14 + aero * 0.0052 + (dr.pace - 60) * 0.0006) * syn.muMul;
+  const wearRate = (0.217 * (1 + (60 - chas) * 0.005) * (1 - (dr.smooth - 60) * 0.0035) + wearAdd * 0.10) * syn.wearMul;
+  const pitTime = clamp(13.0 + pitAdd + syn.pitAdd, 9, 22);
+  const dnf = clamp(((0.055 - (chas - 50) * 0.0009) * reliabMul - (dr.id === 'park' ? 0.012 : 0)) * syn.dnfMul, 0.004, 0.10);
   /* who this driver is, in one word: it decides how the AI car behaves on
      track (a dive, a wet-track push, nursing a set of tyres, holding a line) */
   const style = dr.brave >= 78 ? 'attack' : dr.wet >= 82 ? 'rain' : dr.smooth >= 82 ? 'tyre' : dr.cons >= 78 ? 'steady' : 'normal';
   return {
-    power, aero, chas, vmax, mu, wearRate, pitTime, dnf, fuelMod: fuelAdd, style,
-    wet: dr.wet / 100 + wetAdd, brave: dr.brave / 100, cons: dr.cons / 100, smooth: dr.smooth / 100
+    power, aero, chas, vmax, mu, wearRate, pitTime, dnf, fuelMod: fuelAdd + syn.fuelAdd, style,
+    wet: dr.wet / 100 + wetAdd, brave: dr.brave / 100, cons: dr.cons / 100, smooth: dr.smooth / 100,
+    /* synergy effects the race reads, and the list the screens show */
+    softGrip: syn.softGrip, softWear: syn.softWear, wetGrip: syn.wetGrip,
+    spinMul: syn.spinMul, dmgMul: syn.dmgMul,
+    syn: syn.list.map(s => ({ id: s.id, name: s.name, desc: s.desc, need: s.need }))
   };
 }
 
@@ -102,7 +109,7 @@ function createRace(cfg) {
       repairs: 0, warn: 0, spinT: 0, mistT: 0,
       brake: 0, draftOn: false, boosting: false, ecoOn: false, vPrev: 0,
       intent: 'normal', posD: 0, posDT: -999,
-      boostT: 0, inZone: false,
+      boostT: 0, inZone: false, passes: 0, smokeT: 0,
       pitU: 0, pitProg: 0, pitBoxU: 0.80, pitDur: 0, stuck: 0,
       acc: { traf: 0, sc: 0, draft: 0, mist: 0, pit: 0, ideal: 0 }
     }, o));
@@ -152,7 +159,9 @@ function createRace(cfg) {
       wet: cfg.wetStart || 0, type: wx.type || 'clear', target: wx.target || 0,
       rainStart: wx.rainStart != null ? wx.rainStart : null,
       rainEnd: wx.rainEnd != null ? wx.rainEnd : null,
-      raining: false, stopped: false, drySaid: 0
+      /* a squall: the burst arrives with one lap of warning and floods the track */
+      squall: !!wx.squall,
+      raining: false, stopped: false, drySaid: 0, warned: 0, dryWarned: 0
     },
     sc: { active: false, laps: 0, timer: 0 }, radio: [], events: [], order: cars.slice(),
     plan: cfg.plan || { laps: [], done: 0 },
@@ -160,6 +169,8 @@ function createRace(cfg) {
     officeDone: false, overtakes: 0, contact: 0, maxPos: 0, minPos: 99, refuel: !!cfg.refuel,
     round: cfg.round, finishOrder: [], highlight: null, lastLapAnnounced: 0,
     parts: [], pops: [], aiLog: [], playerPit: { lap: null }, lastAiCall: -99,
+    /* v1.7: who the player is fighting right now, and how long it has lasted */
+    battle: null, battleT: 0, battleMax: 0, weatherAlert: null,
     /* v1.6 casual layer: a nitro tank the player fills by driving well, the
        combo counter, the fastest-lap purse, and the start lights */
     nitro: 0, combo: 0, comboT: -99, comboBonus: 0, fastestBonus: 0, bonusMoney: 0,
@@ -192,7 +203,10 @@ function shuffle(a, rng) {
 }
 
 function carMu(c, wet) {
-  const g = gripOf(c.tyre.comp, wet, c.spec.wet) * gripWear(c.wear) * (1 - c.dmg / 520);
+  let g = gripOf(c.tyre.comp, wet, c.spec.wet) * gripWear(c.wear) * (1 - c.dmg / 520);
+  /* the synergy fitted on this car, not a global bonus */
+  if (c.spec.softGrip && c.tyre.comp === 'S') g *= 1 + c.spec.softGrip;
+  if (c.spec.wetGrip && wet > 0.10) g *= 1 + c.spec.wetGrip * Math.min(1, wet / 0.6);
   return c.spec.mu * g;
 }
 /* the weight penalty is measured against a full race load, not against the
@@ -299,7 +313,7 @@ function fxAdd(R, kind, c, n) {
     R.parts.push({
       kind, s: c.s - (kind === 'skid' ? k * 1.2 : 0), lane: c.lane || 0,
       off: (((c.num * 7 + k * 13) % 9) - 4) * 1.6,
-      t: R.t, life: kind === 'skid' ? 26 : kind === 'smoke' ? 3.0 : 0.8,
+      t: R.t, life: kind === 'skid' ? 26 : kind === 'smoke' ? 3.0 : kind === 'tyresmoke' ? 1.9 : 0.8,
       seed: (c.num * 11 + k * 17) % 97
     });
   }
@@ -368,14 +382,34 @@ function stepRace(R, dt) {
   const W = R.weather;
   const lapT = Math.max(14, R.lapPar || 40);
   const plap = R.player.lap;
+  /* ---- v1.7 weather drama: the radar call, then the burst, then the drying ----
+     the audience is told before it happens, so the next stop reads as a decision */
+  const untilRain = (W.rainStart != null && !W.raining && !W.stopped) ? W.rainStart - plap : null;
+  if (untilRain != null && untilRain > 0 && untilRain <= 2 && !W.warned) {
+    W.warned = 1;
+    R.radio.push({ lap: plap + 1, text: fmt(RADIO.rainSoon[0], { n: untilRain }) });
+    R.banner = { text: '비 ' + untilRain + '랩 뒤', t0: nowMs(), dur: 1700, kind: 'rain' };
+    R.weatherAlert = { kind: 'rain', lap: plap, n: untilRain, t: R.t };
+    R.stats.wxDrama = (R.stats.wxDrama || 0) + 1;
+    AUD.play('radio');
+  }
   if (W.rainStart != null && !W.raining && !W.stopped && plap >= W.rainStart) {
     W.raining = true;
     R.stats.rain = 1;
-    R.radio.push({ lap: plap + 1, text: R.rng() < 0.5 ? RADIO.rain[0] : RADIO.rain[1] });
+    R.radio.push({ lap: plap + 1, text: R.rng() < 0.5 ? RADIO.rainNow[0] : RADIO.rainNow[1] });
+    R.banner = { text: W.squall ? 'SQUALL!' : 'RAIN', t0: nowMs(), dur: 1600, kind: 'rain' };
     R.events.push({ t: R.t, type: 'rain' });
   }
   if (W.raining) {
-    W.wet = Math.min(W.target, W.wet + (W.target - W.wet) * Math.min(1, dt / (lapT * 0.85)));
+    /* a squall floods the track in half a lap; steady rain takes a lap and a half */
+    const ramp = W.squall ? 0.42 : 0.85;
+    W.wet = Math.min(W.target, W.wet + (W.target - W.wet) * Math.min(1, dt / (lapT * ramp)));
+    if (W.squall && !W.squallSaid) {
+      W.squallSaid = 1;
+      R.radio.push({ lap: plap + 1, text: RADIO.squall[0] });
+      R.events.push({ t: R.t, type: 'squall' });
+      AUD.play('radio');
+    }
     if (W.rainEnd != null && plap >= W.rainEnd) {
       W.raining = false; W.stopped = true;
       R.radio.push({ lap: plap + 1, text: RADIO.dry[0] });
@@ -383,6 +417,15 @@ function stepRace(R, dt) {
     }
   } else if (W.wet > 0.002) {
     W.wet = Math.max(0, W.wet - W.wet * Math.min(1, dt / (lapT * 1.15)));
+    /* the other half of the drama: the track is coming back to the slicks */
+    if (W.wet < 0.24 && !W.dryWarned && R.t > 2 && W.stopped) {
+      W.dryWarned = 1;
+      R.radio.push({ lap: plap + 1, text: RADIO.dryingSoon[0] });
+      R.banner = { text: 'DRYING', t0: nowMs(), dur: 1500, kind: 'dry' };
+      R.weatherAlert = { kind: 'dry', lap: plap, t: R.t };
+      R.stats.wxDrama = (R.stats.wxDrama || 0) + 1;
+      AUD.play('radio');
+    }
     if (W.wet < 0.09 && !W.drySaid) {
       W.drySaid = 1;
       R.radio.push({ lap: plap + 1, text: RADIO.dryDone[0] });
@@ -539,8 +582,18 @@ function stepRace(R, dt) {
     const lapFrac = (c.v * dt) / T.len;
     c.wear += lapFrac * c.spec.wearRate * T.def.wear * wearOf(c.tyre.comp, W.wet) *
       (c.mode === 'attack' ? 1.45 : c.mode === 'save' ? 0.68 : 1) * (1 + W.wet * 0.15) *
-      (c.aiPush ? 1.12 : c.aiSave ? 0.78 : 1);
+      (c.aiPush ? 1.12 : c.aiSave ? 0.78 : 1) *
+      (c.tyre.comp === 'S' ? (1 + (c.spec.softWear || 0)) : 1);
     c.tyre.wear = c.wear;
+    /* ---- the tyre is past its limit: it smokes, and you can see it from the
+       pit wall before the lap time tells you ---- */
+    if (c.wear > 0.74 && c.v > 14 && !R.sc.active) {
+      c.smokeT = (c.smokeT || 0) + dt;
+      if (c.smokeT > (c.wear > 0.90 ? 0.24 : 0.44)) {
+        c.smokeT = 0;
+        if ((R.parts || []).length < 150) fxAdd(R, 'tyresmoke', c, 1);
+      }
+    }
     /* lean out before the tank is empty: the pit wall reads the range the same
        way the HUD does, so a light load never dies silently on track */
     const lapsToGo = (R.laps - c.lap) - clamp(c.s / R.T.len, 0, 1);
@@ -567,7 +620,7 @@ function stepRace(R, dt) {
     const slick = TIRE[c.tyre.comp].slick;
     if (!R.sc.active && c.spinT <= 0 && W.wet > 0.28 && slick) {
       const risk = 0.0032 * (W.wet - 0.28) / 0.72 * (c.mode === 'attack' ? 1.8 : c.mode === 'save' ? 0.5 : 1)
-        * (0.6 + c.spec.brave * 0.8) * (1.25 - c.spec.cons * 0.5);
+        * (0.6 + c.spec.brave * 0.8) * (1.25 - c.spec.cons * 0.5) * (c.spec.spinMul || 1);
       if (R.rng() < risk * dt) {
         c.spinT = 2.2; c.mistT = 3.0;
         c.v *= 0.35;
@@ -608,7 +661,7 @@ function stepRace(R, dt) {
         if (push) risk += 0.0011;
         if (damp) risk += 0.0012;
         if (choke > 0.6) risk += 0.0007 * choke;
-        risk *= 1.25 - c.spec.cons * 0.55;
+        risk *= (1.25 - c.spec.cons * 0.55) * (c.spec.spinMul || 1);
         if (R.rng() < risk * dt) {
           const chokeHit = choke > 0.6 && !worn && !damp;
           c.spinT = chokeHit ? 1.15 : 1.6; c.mistT = chokeHit ? 1.8 : 2.6;
@@ -796,8 +849,9 @@ function stepRace(R, dt) {
         const risky = (0.5 + a.spec.brave * 0.5) * (0.5 + b.spec.brave * 0.5);
         if (R.rng() < 0.115 * risky) {
           const dmg = 5 + R.rng() * 13;
-          a.dmg += dmg; b.dmg += dmg * 0.6;
-          a.dev=(a.dev||0)+dmg; b.dev=(b.dev||0)+dmg*0.6; a.devN=(a.devN||0)+1; b.devN=(b.devN||0)+1;
+          const da = dmg * (a.spec.dmgMul || 1), db = dmg * 0.6 * (b.spec.dmgMul || 1);
+          a.dmg += da; b.dmg += db;
+          a.dev = (a.dev || 0) + da; b.dev = (b.dev || 0) + db; a.devN = (a.devN || 0) + 1; b.devN = (b.devN || 0) + 1;
           a.v *= 0.86; b.v *= 0.9;
           a.laneT = a.lane > 0 ? 1.6 : -1.6;
           R.contact++; R.stats.contact++;
@@ -817,6 +871,19 @@ function stepRace(R, dt) {
   }
 
   updateOrder(R);
+
+  /* ---- v1.7: who is the player really fighting? a battle is a car within
+     half a second either way, and the board says so before you work it out ---- */
+  const wasB = R.battle && R.battle.car.id;
+  R.battle = battleOf(R);
+  if (R.battle) {
+    R.battleT = (R.battleT || 0) + dt;
+    if (R.battleT > (R.battleMax || 0)) R.battleMax = R.battleT;
+    if (wasB !== R.battle.car.id && R.t - (R.lastBattleRadio || -99) > 9 && R.player.lap > 0) {
+      R.lastBattleRadio = R.t;
+      R.radio.push({ lap: R.player.lap + 1, text: fmt(RADIO.battle[0], { n: R.battle.car.name }) });
+    }
+  } else R.battleT = 0;
 
   // player finish / dnf -> brief outro
   if (R.phase === 'playerDone') {
@@ -858,6 +925,24 @@ function chooseNextTyre(R, c) {
 
 function progOf(R, c) { return c.lap * R.T.len + c.s; }
 
+/* the nearest car within BATTLE_GAP seconds of the player, either side.
+   Nothing to do with the gap to the leader: it is the man you are actually
+   racing, and it is what the timing board highlights. */
+function battleOf(R) {
+  const p = R.player;
+  if (!p || p.dnf || p.finished || p.pitT > 0) return null;
+  const pp = progOf(R, p);
+  let best = null;
+  for (const o of R.cars) {
+    if (o === p || o.dnf || o.finished || o.pitT > 0 || (o.ghostT || 0) > 0) continue;
+    const d = Math.abs(progOf(R, o) - pp);
+    const g = d / Math.max(20, Math.max(p.v || 0, o.v || 0));
+    if (g <= BATTLE_GAP && (!best || g < best.gapS)) {
+      best = { car: o, gapS: g, m: d, ahead: progOf(R, o) > pp };
+    }
+  }
+  return best;
+}
 function findBehind(R, c, maxGap) {
   let best = null, bg = 1e9;
   const cp = progOf(R, c);
@@ -903,6 +988,7 @@ function resolvePass(R, c) {
   const gain = Math.max(1, (c.pos || 1) - (tgt.pos || 1));
   if (progOf(R, c) > progOf(R, tgt)) {
     c.press = 0;
+    c.passes = (c.passes || 0) + 1;
     passPop(R, c, gain);
     if (c.isPlayer) {
       R.overtakes++;
@@ -1009,7 +1095,8 @@ function finishRace(R) {
       time: c.finished ? c.finishTime : null, pits: c.pitCount, img: c.img,
       comp: c.tyre.comp, laps: c.laps.length, isPlayer: c.isPlayer, dmg: Math.round(c.dmg)
     })),
-    overtakes: R.overtakes, laps: R.laps
+    overtakes: R.overtakes, laps: R.laps,
+    passes: p.passes || 0, battleMax: R.battleMax || 0
   };
 }
 

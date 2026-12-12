@@ -286,6 +286,11 @@ const UI = {
           <b>${esc(p.name)}${badge(p)}</b><i>${modText(p.mod)}</i></button>`).join('') || '<span class="dim small">보유 없음</span>'}</div>
       </div>`;
     }).join('');
+    /* ---- v1.7: what the mounted combination currently pays ---- */
+    const synFx = synergyEffects(run.parts.map(partById).filter(Boolean));
+    const synIds = synFx.list.map(s => s.id);
+    const synRows = SYNERGIES.map(s => `<div class="synRow ${synIds.includes(s.id) ? 'on' : ''}">
+      <b>${esc(s.name)}</b><i>${esc(synIds.includes(s.id) ? s.desc : s.need)}</i></div>`).join('');
     this.mount(`
       <section class="screen pad">
         <header class="hd">
@@ -324,6 +329,10 @@ const UI = {
           </div>
           <h2 class="sec">차고 <small>${esc(dr.name)} · ${won(run.money)} · 장착한 부품이 세팅 상한을 정합니다</small></h2>
           <div class="garage">${gar}</div>
+          <div class="synList">
+            <div class="synHead">부품 시너지 <b>${synIds.length}/${SYNERGIES.length}</b><span>서로 다른 두 칸을 맞추면 붙습니다</span></div>
+            ${synRows}
+          </div>
           <h2 class="sec">세팅 <small>레이스는 알아서 달립니다</small></h2>
           <div class="setup">${rows}</div>
           ${(st.fuel === 'light' && st.pit !== 'two') ? `<p class="fuelWarn">가벼운 연료는 피트마다 보급하는 <b>2정지</b>에서만 끝까지 갑니다 — 이대로 시작하면 <b>2정지로 맞춰 출발</b>합니다. <button class="fwBtn" data-act="fix-fuel">2정지로 맞추기</button></p>` : ''}
@@ -490,6 +499,7 @@ const UI = {
         </div>
         <div class="mapWrap"><canvas id="map"></canvas>
           <div class="hintChip" id="hintChip"></div>
+          <div class="battleChip" id="battleChip"></div>
           <div class="comboChip" id="comboChip"></div>
           <button class="startBtn" data-act="call-start" id="cStart">⚡ 스타트!</button>
         </div>
@@ -500,7 +510,7 @@ const UI = {
             <div class="wxNow"><b id="rWx2">건조</b><span id="rbTop"></span></div>
             <div class="radar" id="rbCells"></div>
           </div>
-          <div class="towerLeg"><span>🔥푸시</span><span>💨드래프트</span><span>🛡방어</span><span>🔧피트</span><span>⚠️손상</span></div>
+          <div class="towerLeg"><span>🔥푸시</span><span>💨드래프트</span><span>🛡방어</span><span>🔧피트</span><span>⚔접전</span><span>⚠️손상</span></div>
           <ol class="tower" id="tower"></ol>
           <div class="lapArea"><canvas id="lapCv"></canvas></div>
           <div class="rNotes">
@@ -639,7 +649,8 @@ const UI = {
             <div class="resMeta">
               <div class="rmGap">${a ? `<b>${gapSign}${gapAbs}</b><span>초</span><i>· ${out.pos === 1 ? '2위와의 차' : '우승자와의 차'}</i>` : `<b>리타이어</b><i>· ${out.res && out.res.dnf ? esc(out.res.dnf.reason) : ''}</i>`}</div>
               <div class="rmLine"><b>+${out.pts}점</b> · 상금 ${won(out.prize)} · ★${out.trophies}</div>
-              ${out.bonus ? `<div class="rmBonus">보너스 +${won(out.bonus)}<i>콤보 ${won(out.comboBonus || 0)} · 패스티스트 랩 ${won(out.fastestBonus || 0)}</i></div>` : ''}
+              <div class="rmLine">추월 <b>${out.passes || 0}</b>회${out.battleMax ? ` · 최장 접전 ${out.battleMax.toFixed(1)}초` : ''}</div>
+              ${out.bonus ? `<div class="rmBonus">보너스 +${won(out.bonus)}<i>콤보 ${won(out.comboBonus || 0)} · 패스티스트 랩 ${won(out.fastestBonus || 0)}${out.passBonus ? ' · 최다 추월 ' + won(out.passBonus) : ''}</i></div>` : ''}
             </div>
           </div>
           <div class="cutWrap">
@@ -650,6 +661,7 @@ const UI = {
             <div class="cutBar"><i style="width:${clamp(run.points / cutMax * 100, 0, 100)}%"></i><b style="left:${clamp(cutNow / cutMax * 100, 0, 100)}%"></b></div>
           </div>
           <p class="cutLine">${cutText}</p>
+          ${out.syn && out.syn.length ? `<p class="synLine">시너지 작동 — ${out.syn.map(esc).join(' · ')}</p>` : ''}
           ${out.sponsorOut ? `<p class="spLine ${out.sponsorOut.ok ? 'ok' : 'bad'}">스폰서 ${esc(out.sponsorOut.sp.name)} · ${esc(out.sponsorOut.sp.line)} ${out.sponsorOut.ok ? '달성' : '미달'} → ${out.sponsorOut.money >= 0 ? '+' : '−'}${won(Math.abs(out.sponsorOut.money))}${out.sponsorOut.done ? (out.sponsorOut.final ? ` · 계약 완료 보너스 +${won(out.sponsorOut.final)}` : ' · 계약 종료') : ` · ${out.sponsorOut.left}레이스 남음`}</p>` : ''}
           <canvas class="posGraph" id="posGraph"></canvas>
           <h2 class="sec">왜 이렇게 됐나 <small>${out.dnf ? '리타이어' : rivalLabel + ' ' + gapSign + gapAbs + '초'}</small></h2>
@@ -914,13 +926,21 @@ const UI = {
         <div class="cxName">${esc(p.name)}<i>${slotName(p.slot)} · ${esc(p.trait)}</i></div>
         <div class="cxNum">${modText(p.mod)}</div>
       </div>`).join('');
+    } else if (tab === 'synergy') {
+      /* the six combinations, and which one the current car is running */
+      const parts = (APP.run ? APP.run.parts : []).map(partById).filter(Boolean);
+      const on = new Set(activeSynergies(parts).map(s => s.id));
+      body = SYNERGIES.map(s => `<div class="cxRow ${on.has(s.id) ? 'got' : ''}">
+        <div class="cxName">${esc(s.name)}<i>${esc(s.need)} → ${esc(s.desc)}</i></div>
+        <div class="cxNum">${on.has(s.id) ? '작동 중' : '—'}</div>
+      </div>`).join('');
     } else {
       body = ACHS.map(a => `<div class="cxRow ${M.achs[a.id] ? 'got' : 'locked'}">
         <div class="cxName">${esc(a.name)}<i>${esc(a.desc)}</i></div>
         <div class="cxNum">${M.achs[a.id] ? '달성' : '—'}</div>
       </div>`).join('');
     }
-    const tabs = [['track', '트랙'], ['driver', '드라이버'], ['part', '부품'], ['ach', '업적']]
+    const tabs = [['track', '트랙'], ['driver', '드라이버'], ['part', '부품'], ['synergy', '시너지'], ['ach', '업적']]
       .map(([k, n]) => `<button class="tab ${tab === k ? 'on' : ''}" data-act="codex-tab" data-id="${k}">${n}</button>`).join('');
     this.mount(`
       <section class="screen pad">
@@ -1042,7 +1062,8 @@ const RACEUI = {
     if (lapEl) lapEl.textContent = String(Math.min(R.laps, p.lap + 1));
     if (R._lastLap === undefined) R._lastLap = 0;
     if (p.lap !== R._lastLap && p.lap > 0 && !p.finished && p.lap < R.laps &&
-      !(R.banner && R.banner.kind === 'fast' && performance.now() - (R.banner.t0 || 0) < 1500)) {
+      !(R.banner && R.banner.kind === 'fast' && performance.now() - (R.banner.t0 || 0) < 1500) &&
+      !(R.banner && (R.banner.kind === 'rain' || R.banner.kind === 'dry') && performance.now() - (R.banner.t0 || 0) < 1500)) {
       R._lastLap = p.lap;
       R.banner = { text: 'LAP ' + (p.lap + 1), t0: performance.now(), dur: 850 };
     }
@@ -1053,7 +1074,8 @@ const RACEUI = {
       if (W.rainStart != null && !W.raining && !W.stopped && p.lap < W.rainStart) t = '비 ' + (W.rainStart - p.lap) + '랩';
       else if (W.raining) t = '비';
       wx.textContent = t;
-      wx.className = 'rWx ' + (W.wet > 0.24 || W.raining ? 'wet' : W.wet > 0.02 ? 'damp' : '');
+      wx.className = 'rWx ' + (W.wet > 0.24 || W.raining ? 'wet' : W.wet > 0.02 ? 'damp' : '') +
+        ((R.weatherAlert && R.t - R.weatherAlert.t < 14) || (W.rainStart != null && !W.raining && !W.stopped && W.rainStart - p.lap <= 2) ? ' alert' : '');
     }
     // goal chip
     const goal = document.getElementById('rGoal');
@@ -1090,7 +1112,8 @@ const RACEUI = {
     // tower
     const now = performance.now();
     const ordKey = R.order.map(c => c.id + ':' + c.pos + (c.pitT > 0 ? 'p' : '') + Math.round(c.dmg / 20) +
-      (c.intent || '') + (c.draftOn ? 'd' : '') + ((R.t - (c.posDT == null ? -99 : c.posDT) < 6) ? 'm' + (c.posD || 0) : '')).join(',');
+      (c.intent || '') + (c.draftOn ? 'd' : '') + (c.wear > 0.8 ? 'w' : '') + ((R.t - (c.posDT == null ? -99 : c.posDT) < 6) ? 'm' + (c.posD || 0) : '')).join(',') +
+      (R.battle ? 'B' + R.battle.car.id + Math.round(R.battle.gapS * 20) : '');
     if (now - this.lastTower > 120 || ordKey !== this.lastOrder) {
       this.lastTower = now; this.lastOrder = ordKey;
       const tw = document.getElementById('tower');
@@ -1111,15 +1134,17 @@ const RACEUI = {
           const fresh = c.posDT != null && (R.t - c.posDT) < 6 && c.posD;
           const dTxt = fresh ? (c.posD > 0 ? '▲' + c.posD : '▼' + (-c.posD)) : '';
           const dCls = fresh ? (c.posD > 0 ? ' up' : ' dn') : '';
+          /* ---- v1.7 battle: the two cars in the fight are called out ---- */
+          const btl = !!(R.battle && !c.dnf && (c.isPlayer || R.battle.car === c));
           const tyre = TIRE[c.tyre.comp] || TIRE.M;
           const tyreInk = c.tyre.comp === 'H' ? '#1b1712' : '#fff8ec';
           const bar = c.dnf ? 0 : clamp(1 - (gaps[oi] || 0) / maxGap, 0, 1) * 100;
-          return `<li class="${c.isPlayer ? 'me' : ''} ${c.dnf ? 'out' : ''}${dm}">
+          return `<li class="${c.isPlayer ? 'me' : ''} ${c.dnf ? 'out' : ''}${dm}${btl ? ' btl' : ''}">
             <i class="gb" style="width:${bar.toFixed(0)}%"></i>
             <span class="tp">${c.pos}</span>
-            <span class="td${dCls}">${dTxt}</span>
-            <span class="tn"><i class="tnm" style="background:${c.isPlayer ? PAL.red : c.col}"></i>${esc(c.name)}</span>
-            <span class="tc" style="background:${tyre.color};color:${tyreInk}">${c.pitT > 0 ? '·' : tyre.short}</span>
+            <span class="td${btl ? ' bt' : dCls}">${btl ? 'VS' : dTxt}</span>
+            <span class="tn"><i class="tnm" style="background:${c.isPlayer ? PAL.red : c.col}"></i>${esc(c.name)}${btl && c.isPlayer && R.battle ? `<em class="btlN">${R.battle.gapS.toFixed(2)}</em>` : ''}</span>
+            <span class="tc${!c.dnf && c.wear > 0.85 ? ' lim' : ''}" style="background:${tyre.color};color:${tyreInk}">${c.pitT > 0 ? '·' : tyre.short}</span>
             <span class="ti" title="${bd.t}">${bd.ic}</span>
             <span class="tg">${gap}</span>
           </li>`;
@@ -1237,6 +1262,14 @@ const RACEUI = {
       const onC = (R.combo || 0) >= 2 && (R.t - (R.comboT == null ? -99 : R.comboT)) < 10;
       cc.textContent = onC ? ((R.combo >= 3 ? R.combo + 'x STREAK' : R.combo + 'x COMBO') + ' · ₩' + Math.round(R.comboBonus || 0).toLocaleString('ko-KR')) : '';
       cc.classList.toggle('on', onC);
+    }
+    /* ---- v1.7 battle chip: who, how close, and which side ---- */
+    const bc = document.getElementById('battleChip');
+    if (bc) {
+      const B = R.battle;
+      const onB = !!(B && !p.dnf && R.phase !== 'grid');
+      bc.textContent = onB ? '⚔ ' + B.car.name + ' ' + B.gapS.toFixed(2) + '초 ' + (B.ahead ? '앞' : '뒤') : '';
+      bc.classList.toggle('on', onB);
     }
     // hint
     const hint = document.getElementById('hintChip');

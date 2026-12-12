@@ -396,6 +396,14 @@ function rollWeather(rng, track, laps) {
       w.rainStart = 2 + Math.floor(rng() * Math.max(1, laps - 5));
       w.rainEnd = Math.min(laps - 1, w.rainStart + 1 + Math.floor(rng() * 2.4));
       w.target = w.type === 'storm' ? 0.95 : 0.62;
+      /* ---- v1.7: every so often the rain is a squall — it arrives with one
+         lap of warning and floods the track before a banker stop can cover it ---- */
+      if (rng() < (w.type === 'storm' ? 0.55 : 0.34)) {
+        w.squall = true;
+        w.type = 'squall';
+        w.target = 0.88;
+        w.rainEnd = Math.min(laps - 1, w.rainStart + 1 + Math.floor(rng() * 1.6));
+      }
     }
   } else if (roll * 100 < chance + 28) w.type = 'cloud';
   return w;
@@ -442,6 +450,10 @@ function startRace(setup, opts) {
   R.gp = !!APP.gpMode;
   R.setupFix = setup.fix || null;
   if (R.setupFix) R.radio.push({ lap: 1, text: R.setupFix.why });
+  /* the garage work from last race announces itself once, at the start */
+  if (R.player.spec.syn && R.player.spec.syn.length) {
+    R.radio.push({ lap: 1, text: '시너지 ' + R.player.spec.syn.length + '종 작동 — ' + R.player.spec.syn.map(s => s.name).join(' · ') });
+  }
   R.previewPos = predictedGrid(run, track, setup).pos;
   R.player.fuel = cfg.fuelLoad;
   R.player.fuelMax = cfg.fuelMax;
@@ -462,6 +474,17 @@ function strategyHint(R) {
     const base = p.spec.pitTime + (R.laneComp || 0);
     return { k: 'sc', tag: 'SC 피트', text: `세이프티카 — 피트 손실 60% (${Math.round(base)}초→${Math.round(base * SC_PIT_MUL)}초). 지금 들어가면 대열 뒤에서 재출발` };
   }
+  /* ---- v1.7: the weather call is the biggest fork on the pit wall, so it
+     speaks before the undercut does ---- */
+  const W = R.weather;
+  const slick = TIRE[p.tyre.comp].slick;
+  const toRain = (W.rainStart != null && !W.raining && !W.stopped) ? W.rainStart - p.lap : null;
+  if (toRain != null && toRain >= 1 && toRain <= 2 && slick && p.lap < R.laps - 1)
+    return { k: 'rainsoon', tag: '비 ' + toRain + '랩', text: `${toRain}랩 뒤 ${W.squall ? '돌발 소나기' : '소나기'} — 지금 피트하면 인터로 언더컷` };
+  if (!W.raining && W.wet > 0.30 && slick && p.lap < R.laps - 1)
+    return { k: 'rainnow', tag: '젖은 트랙', text: '슬릭으로 젖은 노면 — 피트 인으로 인터를 끼우세요' };
+  if (!W.raining && W.wet > 0.16 && !slick && p.lap < R.laps - 1)
+    return { k: 'drysoon', tag: '슬릭 도박', text: `노면 ${Math.round(W.wet * 100)}% 마름 — 지금 슬릭으로 나가면 2랩 이득` };
   const ahead = findAhead(R, p, 400);
   if (ahead && !ahead.dnf && ahead.pitT <= 0) {
     const gapS = (progOf(R, ahead) - progOf(R, p)) / Math.max(20, p.v || 40);
@@ -724,7 +747,15 @@ function finishRunRound(R) {
     run.adapt.left--;
     if (run.adapt.left <= 0) run.adapt = null;
   }
-  /* the casual layer pays out here: combo and fastest-lap money */
+  /* the casual layer pays out here: combo, fastest lap, and overtaking */
+  const myPasses = R.player.passes || 0;
+  const otherMax = R.cars.filter(c => !c.isPlayer).reduce((m, c) => Math.max(m, c.passes || 0), 0);
+  /* 4 passes is a good race, 8 is a pass master: the tier is the reward, and
+     leading the whole field is called out on top of it */
+  const passBonus = res.dnf || myPasses < 4 ? 0 : myPasses >= 8 ? 700 : 300;
+  const passKing = !res.dnf && myPasses >= 4 && myPasses >= otherMax;
+  if (passBonus) R.bonusMoney = (R.bonusMoney || 0) + passBonus;
+  R.passBonus = passBonus; R.passKing = passKing;
   const bonus = Math.round(R.bonusMoney || 0);
   if (bonus) prize += bonus;
   run.money += prize;
@@ -752,7 +783,9 @@ function finishRunRound(R) {
   checkAchievements(R, res, pos);
   const analysis = analyzeRace(R);
   run.round++;
-  const out = { pos, pts, prize, trophies: tw, dnf: res.dnf, track, analysis, res, cutNote, sponsorOut, money: run.money, bonus, comboBonus: Math.round(R.comboBonus || 0), fastestBonus: Math.round(R.fastestBonus || 0) };
+  const out = { pos, pts, prize, trophies: tw, dnf: res.dnf, track, analysis, res, cutNote, sponsorOut, money: run.money, bonus, comboBonus: Math.round(R.comboBonus || 0), fastestBonus: Math.round(R.fastestBonus || 0),
+    passBonus, passKing, passes: myPasses, battleMax: Math.round((R.battleMax || 0) * 10) / 10,
+    syn: (R.player.spec.syn || []).map(s => s.name) };
   run.lastResult = out;
   saveMeta(); saveRun();
   return out;

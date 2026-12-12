@@ -592,7 +592,10 @@ function drawBanner(g, R, w, h) {
   g.save();
   g.globalAlpha = Math.min(1, a * 1.7);
   g.fillStyle = R.banner.kind === 'fast' ? 'rgba(104,58,176,0.94)'
-    : R.banner.kind === 'combo' ? 'rgba(168,120,20,0.94)' : 'rgba(27,23,18,0.84)';
+    : R.banner.kind === 'combo' ? 'rgba(168,120,20,0.94)'
+      : R.banner.kind === 'rain' ? 'rgba(29,95,119,0.95)'
+        : R.banner.kind === 'dry' ? 'rgba(178,121,26,0.95)'
+          : 'rgba(27,23,18,0.84)';
   g.fillRect(0, 0, w, hh);
   g.fillStyle = R.banner.kind === 'fast' ? PAL.cream : PAL.gold;
   g.fillRect(0, hh - 2, w, 2);
@@ -676,6 +679,19 @@ function drawParts(g, R, p, rw) {
         g.fill();
       }
       g.restore();
+    } else if (q.kind === 'tyresmoke') {
+      /* the tyre is past its limit: low, grey puffs off the rear wheels */
+      g.save();
+      g.globalAlpha = 0.32 * (1 - k);
+      g.fillStyle = '#c9c1af';
+      for (let s2 = 0; s2 < 2; s2++) {
+        const r = (0.9 + k * 3.8) * (1 + s2 * 0.5) * (rw / 15);
+        g.beginPath();
+        g.arc(X - rw * 0.1 + (s2 - 0.5) * r * 0.8 + Math.sin(q.seed + s2) * 1.6,
+          Y + (s2 - 0.5) * r * 0.5 - k * 3.2, Math.max(0.7, r), 0, 6.283);
+        g.fill();
+      }
+      g.restore();
     } else if (q.kind === 'spark') {
       g.save();
       g.globalAlpha = 0.9 * (1 - k);
@@ -692,6 +708,153 @@ function drawParts(g, R, p, rw) {
       g.restore();
     }
   }
+}
+
+/* ---- v1.7: what the car is doing, drawn on the car ---- */
+
+/* how hard this car is braking into a corner right now (0..1). It reads the
+   curvature ahead of the car, so a car slowing on a straight does not spark. */
+function brakeSparkLevel(R, c) {
+  if (!c || c.dnf || c.finished || c.pitT > 0 || (c.ghostT || 0) > 0) return 0;
+  const T = R.T, i = idxOf(T, c.s);
+  const span = Math.max(1, Math.round(120 / T.ds));
+  let k = 0;
+  for (let d = 0; d <= span; d += 2) {
+    const kk = T.k[(i + d) % T.n];
+    if (kk > k) k = kk;
+  }
+  if (k < 0.007) return 0;
+  const br = c.brake || 0;
+  if (br < 0.30 || (c.v || 0) < 12) return 0;
+  return clamp((br - 0.25) / 0.65, 0, 1) * clamp((c.v || 0) / 34, 0.35, 1);
+}
+
+/* corner-entry sparks: two long warm streaks off the front wheels and a glow
+   under the nose. At map scale a car is five pixels wide, so a spray of tiny
+   rays reads as a smudge; two thick streaks read as "braking" from across the
+   screen, which is the whole point. */
+function drawBrakeSparks(g, x, y, ang, L, lvl, tNow, seed) {
+  if (lvl <= 0) return;
+  const tx = Math.cos(ang), ty = Math.sin(ang), nx = -ty, ny = tx;
+  const hw = L * 0.23;
+  const flick = 0.75 + 0.25 * Math.sin(tNow * 26 + seed * 1.7);
+  g.save();
+  /* warm smear on the road under the nose */
+  g.globalAlpha = 0.22 * lvl;
+  g.fillStyle = '#ff9a3c';
+  g.beginPath();
+  g.ellipse(x + tx * L * 0.34, y + ty * L * 0.34, L * 0.46, L * 0.22, ang, 0, 6.283);
+  g.fill();
+  for (const s of [-1, 1]) {
+    const wx = x + tx * (L * 0.22) - nx * s * hw;
+    const wy = y + ty * (L * 0.22) - ny * s * hw;
+    const len = L * (0.95 + 0.35 * flick) * (0.55 + lvl * 0.6);
+    const ex = wx + tx * len - nx * s * len * 0.22;
+    const ey = wy + ty * len - ny * s * len * 0.22;
+    const grd = g.createLinearGradient(wx, wy, ex, ey);
+    grd.addColorStop(0, 'rgba(255,250,222,0.98)');
+    grd.addColorStop(0.45, 'rgba(250,170,52,' + (0.85 * flick).toFixed(2) + ')');
+    grd.addColorStop(1, 'rgba(240,110,30,0)');
+    g.globalAlpha = clamp(lvl, 0, 1);
+    g.strokeStyle = grd;
+    g.lineWidth = Math.max(1.4, L * 0.13);
+    g.lineCap = 'round';
+    g.beginPath(); g.moveTo(wx, wy); g.lineTo(ex, ey); g.stroke();
+    /* a hot head on the streak, so the wheel itself glows */
+    g.fillStyle = '#fff6d2';
+    g.globalAlpha = 0.9 * lvl;
+    g.beginPath(); g.arc(wx, wy, Math.max(0.9, L * 0.09), 0, 6.283); g.fill();
+  }
+  g.restore();
+}
+
+/* DRS tag: while a car is tucked in, a gold tag hangs beside it with the speed
+   it is gaining from the tow — 2.8% in clear air, 4.4% down a boost zone.
+   It hangs on the opposite side of the road from the number badge, on a short
+   leader line, because two cars in a 0.2 s fight are the same pixel on a track
+   this size and a tag drawn behind the tail would sit on top of both. */
+function drawTailTag(g, c, x, y, ang, L, tNow, inZone) {
+  const nx = -Math.sin(ang), ny = Math.cos(ang);
+  const side = (c.num % 2) ? -1 : 1;          // away from this car's number badge
+  const dist = L * 1.05 + 7;
+  const cx = x + nx * side * dist, cy = y + ny * side * dist - 3;
+  const txt = 'DRS', sub = inZone ? '+4.4%' : '+2.8%';
+  const fs = clamp(L * 0.40, 5, 6.6);
+  g.save();
+  g.font = '700 ' + fs.toFixed(1) + 'px PWNum, Oswald, sans-serif';
+  const wTxt = g.measureText(txt).width + g.measureText(sub).width + 6;
+  const hTxt = fs + 4.2;
+  g.globalAlpha = 0.95;
+  g.strokeStyle = 'rgba(217,154,43,0.75)';
+  g.lineWidth = 0.7;
+  g.beginPath(); g.moveTo(x, y); g.lineTo(cx, cy); g.stroke();
+  g.fillStyle = c.isPlayer ? PAL.gold : 'rgba(217,154,43,0.92)';
+  g.fillRect(cx - wTxt / 2, cy - hTxt / 2, wTxt, hTxt);
+  g.strokeStyle = 'rgba(27,23,18,0.9)'; g.lineWidth = 0.7;
+  g.strokeRect(cx - wTxt / 2, cy - hTxt / 2, wTxt, hTxt);
+  g.fillStyle = PAL.ink; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(txt + ' ' + sub, cx, cy + 0.2);
+  /* two chevrons running backwards in the tow */
+  g.globalAlpha = 0.8;
+  g.strokeStyle = 'rgba(217,154,43,0.7)';
+  g.lineWidth = Math.max(0.8, L * 0.07);
+  const tx = Math.cos(ang), ty = Math.sin(ang);
+  for (let k = 0; k < 2; k++) {
+    const ph = ((tNow * 2.2 + k * 0.5) % 1);
+    const d0 = L * (0.7 + ph * 0.7);
+    const ax = x - tx * d0, ay = y - ty * d0;
+    g.beginPath();
+    g.moveTo(ax - nx * 2.4, ay - ny * 2.4);
+    g.lineTo(ax, ay);
+    g.lineTo(ax + nx * 2.4, ay + ny * 2.4);
+    g.stroke();
+  }
+  g.restore();
+}
+
+/* the battle: a gold thread between the player and the car he is fighting,
+   with the gap in seconds, plus a pulsing ring on the player's car */
+function drawBattleLink(g, R, rw, tNow, carW) {
+  const B = R.battle;
+  if (!B) return;
+  const a = R.player, b = B.car;
+  if (!a || a.dnf || b.dnf) return;
+  /* ring on my car */
+  if (a._X != null) {
+    const pulse = 0.55 + 0.45 * Math.sin(tNow * 5.5);
+    g.save();
+    g.globalAlpha = 0.45 + 0.35 * pulse;
+    g.strokeStyle = PAL.gold;
+    g.lineWidth = 1.6;
+    g.setLineDash([3, 2.5]);
+    g.beginPath(); g.arc(a._X, a._Y, carW * (0.68 + 0.12 * pulse), 0, 6.283); g.stroke();
+    g.restore();
+  }
+  if (a._X == null || b._X == null) return;
+  const dx = b._X - a._X, dy = b._Y - a._Y;
+  const d = Math.hypot(dx, dy);
+  if (d < 12 || d > 90) return;
+  g.save();
+  g.strokeStyle = 'rgba(217,154,43,0.62)';
+  g.lineWidth = 1;
+  g.setLineDash([2, 3]);
+  g.beginPath(); g.moveTo(a._X, a._Y); g.lineTo(b._X, b._Y); g.stroke();
+  g.setLineDash([]);
+  /* the number lives on the chip and the board; on a crowded bit of track a
+     label between two cars just covers the cars */
+  if (d > 30) {
+    const mx = (a._X + b._X) / 2, my = (a._Y + b._Y) / 2 - 7;
+    const txt = '⚔ ' + B.gapS.toFixed(2) + 's';
+    g.font = '700 6.2px PWNum, Oswald, sans-serif';
+    const tw = g.measureText(txt).width + 5;
+    g.fillStyle = 'rgba(27,23,18,0.88)';
+    g.fillRect(mx - tw / 2, my - 6, tw, 10);
+    g.strokeStyle = PAL.gold; g.lineWidth = 0.7;
+    g.strokeRect(mx - tw / 2, my - 6, tw, 10);
+    g.fillStyle = PAL.gold; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(txt, mx, my - 0.6);
+  }
+  g.restore();
 }
 
 /* PASS! / 2x COMBO! / BOOST! rising over the point of the move */
@@ -834,6 +997,11 @@ function drawRace(cv, R, tNow, dpr) {
     const near = R.cars.some(o => o !== c && !o.dnf && Math.abs(progOf(R, o) - progOf(R, c)) < 26);
     if (near) drawCarTop(g, X, Y, ang, carW * 1.07, ch * 1.16, col, c.body, c.isPlayer, true);
     drawCarTop(g, X, Y, ang, carW, ch * 1.10, col, c.body, c.isPlayer, false, carFx(c));
+    /* ---- v1.7: braking sparks into the corner, and the DRS tag in the tow ---- */
+    const spark = brakeSparkLevel(R, c);
+    if (spark > 0) drawBrakeSparks(g, X, Y, ang, carW, spark, tNow, c.num);
+    if (c.draftOn && c.v > 12 && c.isPlayer)
+      drawTailTag(g, c, X, Y, ang, carW, tNow, !!c.inZone);
     const nearB = R.cars.some(o => o !== c && !o.dnf && Math.abs(progOf(R, o) - progOf(R, c)) < 30);
     if ((nearB && R.phase !== 'grid') || c.isPlayer) badges.push({ c, X, Y, carW, col, nx, ny, rw, near });    if (c.isPlayer) {
       g.save();
@@ -860,6 +1028,8 @@ function drawRace(cv, R, tNow, dpr) {
   }
   // slipstream lines between a car and the one it is tucked in behind
   drawDraftLines(g, R, rw, tNow);
+  /* the man the player is actually racing, threaded to his car */
+  drawBattleLink(g, R, rw, tNow, carW);
   // car numbers — only where cars are fighting, laid out so they never cover each other
   const placed = [];
   badges.sort((a, b) => (b.c.isPlayer ? 1 : 0) - (a.c.isPlayer ? 1 : 0));
