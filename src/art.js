@@ -180,8 +180,12 @@ function windBandsFor(env, w, h, gap) {
   add(3, 3, env.x0 - gap, h - 3);
   add(env.x1 + gap, 3, w - 3, h - 3);
   out.sort((a, b) => ((b.x1 - b.x0) * (b.y1 - b.y0)) - ((a.x1 - a.x0) * (a.y1 - a.y0)));
-  out.length = Math.min(2, out.length);
-  return out;
+  /* a sliver of margin is not a wind lane: prefer bands at least 12 px thick,
+     and fall back to the widest one when that is all the map can spare */
+  const strong = out.filter(r => Math.min(r.x1 - r.x0, r.y1 - r.y0) >= 12);
+  const pick = strong.length ? strong : out;
+  pick.length = Math.min(2, pick.length);
+  return pick;
 }
 
 /* static circuit layer (bg + road + kerbs + start line), cached per size */
