@@ -89,8 +89,7 @@ function pitPose(pit, u) {
    meets it (u0 = the start line, u of each box).
    The lane follows the track but sits 2.3 road-widths off it; on a tight
    corner the offset is pulled in so the lane can never fold over itself. */
-function pitGeom(T, p, rw) {
-  const spec = pitLaneSpec(T);
+function pitGeom(T, p, rw) {  const spec = pitLaneSpec(T);
   const total = spec.total, entry = spec.entry, exit = spec.exit;
   const S = 64;
   const offW = (rw * 1.42) / p.sc;
@@ -160,6 +159,31 @@ function pitGeom(T, p, rw) {
   return { pts, boxes, u0, entry, exit, total, side, laneW: rw * 0.50 };
 }
 
+/* the envelope the map has to keep clear: the circuit plus its pit lane */
+function mapEnvelope(T, p, pit, w, h) {
+  let x0 = p.px(T.minx), x1 = p.px(T.maxx), y0 = p.py(T.miny), y1 = p.py(T.maxy);
+  (pit.pts || []).forEach(q => {
+    if (q.X < x0) x0 = q.X; if (q.X > x1) x1 = q.X;
+    if (q.Y < y0) y0 = q.Y; if (q.Y > y1) y1 = q.Y;
+  });
+  return { x0: Math.max(0, x0), y0: Math.max(0, y0), x1: Math.min(w, x1), y1: Math.min(h, y1) };
+}
+/* the two largest free margins outside that envelope: where the wind lives */
+function windBandsFor(env, w, h, gap) {
+  const out = [];
+  const add = (x0, y0, x1, y1) => {
+    if (x1 - x0 < 8 || y1 - y0 < 8) return;
+    out.push({ x0, y0, x1, y1 });
+  };
+  add(3, bannerBand(h) + 3, w - 3, env.y0 - gap);
+  add(3, env.y1 + gap, w - 3, h - 3);
+  add(3, 3, env.x0 - gap, h - 3);
+  add(env.x1 + gap, 3, w - 3, h - 3);
+  out.sort((a, b) => ((b.x1 - b.x0) * (b.y1 - b.y0)) - ((a.x1 - a.x0) * (a.y1 - a.y0)));
+  out.length = Math.min(2, out.length);
+  return out;
+}
+
 /* static circuit layer (bg + road + kerbs + start line), cached per size */
 const LAYER = {};
 function trackLayer(T, w, h, dpr) {
@@ -174,13 +198,21 @@ function trackLayer(T, w, h, dpr) {
   const rw0 = Math.max(10, Math.min(30, Math.min(w, h) * 0.064));
   const basePad = Math.max(13, Math.min(w, h) * 0.05) + rw0 * 0.62;
   /* build the pit lane first: if it would run off the canvas the track is
-     drawn a little smaller until the whole lane and its boxes fit */
-  let p = makeProjector(T, w, h, basePad);
+     drawn a little smaller until the whole lane and its boxes fit. v2.0 adds
+     one more demand: leave a margin of at least 8 px outside the circuit
+     and its pit lane, because the wind is drawn there and nowhere else.
+     The step is small (4 px) so a packed map gives up as little scale as
+     possible — one coarse step used to cost a quarter of the map. */
+  const windGap0 = rw0 * 0.62 + 9;
+  let pad = basePad;
+  let p = makeProjector(T, w, h, pad);
   let pit = pitGeom(T, p, rw0);
-  for (let k = 0; k < 3; k++) {
+  for (let k = 0; k < 24; k++) {
     const clipped = pit.pts.some(q => q.X < 2 || q.Y < 2 || q.X > w - 2 || q.Y > h - 2);
-    if (!clipped) break;
-    p = makeProjector(T, w, h, basePad + rw0 * 1.15 * (k + 1));
+    const bands = windBandsFor(mapEnvelope(T, p, pit, w, h), w, h, windGap0);
+    if (!clipped && bands.length) break;
+    pad += clipped ? Math.max(5, rw0 * 0.55) : 4;
+    p = makeProjector(T, w, h, pad);
     pit = pitGeom(T, p, rw0);
   }
   // paper
@@ -309,20 +341,24 @@ function trackLayer(T, w, h, dpr) {
     });
   }
 
-  /* ---- v1.9: where the flags stand --------------------------------------
-     one line of them down the outside of the circuit, evenly spaced, so the
-     wind has something to blow against wherever you look on the map */
-  const flags = [];
-  const cxP = p.px((T.minx + T.maxx) / 2), cyP = p.py((T.miny + T.maxy) / 2);
-  const nFlag = Math.min(w, h) < 320 ? 5 : Math.min(w, h) < 420 ? 6 : 8;
-  for (let k = 0; k < nFlag; k++) {
-    const i = idxOf(T, T.len * (0.055 + k / nFlag));
-    const X0 = p.px(T.x[i]), Y0 = p.py(T.y[i]);
-    let nx = -T.hy[i], ny = T.hx[i];
-    if ((X0 - cxP) * nx + (Y0 - cyP) * ny < 0) { nx = -nx; ny = -ny; }
-    const d = rw * 0.62 + 3;
-    flags.push({ X: X0 + nx * d, Y: Y0 + ny * d, nx, ny, k });
-  }
+  /* ---- v2.0: where the wind is drawn ------------------------------------
+     v1.9 put a flag and an arrow on the outside of the road at intervals. On
+     a side-wind day that arrow ran across the map next to the cars, and a
+     10 px arrow beside a 14 px car reads as another car. The wind now lives
+     only in the outer margin of the map — outside the circuit, its pit lane
+     and every car badge — as translucent streaks, so it can never be
+     mistaken for a car or a number. */
+  let envX0 = p.px(T.minx), envX1 = p.px(T.maxx), envY0 = p.py(T.miny), envY1 = p.py(T.maxy);
+  (pit.pts || []).forEach(q => {
+    if (q.X < envX0) envX0 = q.X; if (q.X > envX1) envX1 = q.X;
+    if (q.Y < envY0) envY0 = q.Y; if (q.Y > envY1) envY1 = q.Y;
+  });
+  envX0 = Math.max(0, envX0); envY0 = Math.max(0, envY0);
+  envX1 = Math.min(w, envX1); envY1 = Math.min(h, envY1);
+  /* clear of the road edge, the pit lane and a number badge on its stalk */
+  const windGap = rw * 0.62 + 9;
+  const trackBox = { x0: envX0, y0: envY0, x1: envX1, y1: envY1 };
+  const windBands = windBandsFor(trackBox, w, h, windGap);
   /* standing water: pale patches that catch the light when the track is wet */
   const puddles = [];
   for (let k = 0; k < 7; k++) {
@@ -421,7 +457,7 @@ function trackLayer(T, w, h, dpr) {
     g.fillRect(-cw * rows2 - postW * 0.4, yy - postL / 2, postW, Math.max(1, postL * 0.3));
   });
   g.restore();
-  LAYER[key] = { c, proj: p, rw, pit, roadPath, zonePaints, flags, puddles };
+  LAYER[key] = { c, proj: p, rw, pit, roadPath, zonePaints, windBands, trackBox, puddles };
   return LAYER[key];
 }
 
@@ -958,17 +994,22 @@ function drawPops(g, R, p) {
 function drawSurface(g, R, L, w, h, tNow) {
   const surf = R.cond ? R.cond.surf : 30;
   const wet = R.weather.wet || 0;
-  const hot = clamp((surf - 32) / 14, 0, 1);      // 32 → 46 ℃
+  /* v2.0: the tone is continuous. v1.9 only tinted above 32℃ or below 26℃,
+     so a 26~32℃ afternoon looked like no surface at all. Warm now starts at
+     24℃ with a floor, and cold takes over only under 26℃, so every dry
+     race has a readable tar temperature. */
+  const warm = clamp((surf - 24) / 22, 0, 1);     // 24 → 46 ℃
+  const hot = clamp((surf - 32) / 14, 0, 1);      // 32 → 46 ℃ (haze)
   const cold = clamp((26 - surf) / 8, 0, 1);      // 26 → 18 ℃
   const T = R.T;
   g.save();
   g.lineJoin = 'round'; g.lineCap = 'round';
-  if (hot > 0.02) {
-    g.strokeStyle = 'rgba(198,104,32,' + (0.05 + 0.13 * hot).toFixed(3) + ')';
+  if (warm > 0.01) {
+    g.strokeStyle = 'rgba(198,104,32,' + (0.045 + 0.115 * warm).toFixed(3) + ')';
     g.lineWidth = L.rw * 1.02;
     g.stroke(L.roadPath);
   }
-  if (cold > 0.02) {
+  if (cold > 0.01) {
     g.strokeStyle = 'rgba(96,140,168,' + (0.05 + 0.13 * cold).toFixed(3) + ')';
     g.lineWidth = L.rw * 1.02;
     g.stroke(L.roadPath);
@@ -1059,110 +1100,83 @@ function drawZoneFlow(g, R, L, tNow) {
   g.restore();
 }
 
-/* ---- v1.9: the wind, drawn --------------------------------------------
-   Flags down the outside of the circuit stream the way the air is moving,
-   each with a couple of gust chevrons chasing off downwind, and a few thin
-   streaks cross the map on the same heading. A calm day leaves the flags
-   hanging, so the absence of wind is something you can see too. */
+/* ---- v2.0: the wind, drawn --------------------------------------------
+   The air is shown only in the map's outer margins. Each band carries a row
+   of translucent arrows with gusts chasing them, so the direction is read
+   from the edge of the chart and never from anything standing on the track. */
+function drawWindArrow(g, cx, cy, ax, ay, px, py, len, rgb, alpha, tNow, k) {
+  const hw = len * 0.30;
+  const x0 = cx - ax * len * 0.48, y0 = cy - ay * len * 0.48;
+  const x1 = cx + ax * len * 0.52, y1 = cy + ay * len * 0.52;
+  g.strokeStyle = 'rgba(' + rgb + ',' + (alpha * 0.60).toFixed(3) + ')';
+  g.lineWidth = Math.max(1, len * 0.075);
+  g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+  g.strokeStyle = 'rgba(' + rgb + ',' + alpha.toFixed(3) + ')';
+  g.lineWidth = Math.max(1, len * 0.105);
+  g.beginPath();
+  g.moveTo(x1 - ax * len * 0.34 + px * hw, y1 - ay * len * 0.34 + py * hw);
+  g.lineTo(x1, y1);
+  g.lineTo(x1 - ax * len * 0.34 - px * hw, y1 - ay * len * 0.34 - py * hw);
+  g.stroke();
+  for (let j = 0; j < 2; j++) {
+    const ph = ((tNow * 0.35 + k * 0.29 + j * 0.5) % 1);
+    const bx = x1 - ax * len * (0.84 - ph * 0.44);
+    const by = y1 - ay * len * (0.84 - ph * 0.44);
+    g.strokeStyle = 'rgba(' + rgb + ',' + (alpha * 0.40 * (1 - ph)).toFixed(3) + ')';
+    g.lineWidth = Math.max(0.8, len * 0.07);
+    g.beginPath();
+    g.moveTo(bx - ax * len * 0.22 + px * hw * 0.7, by - ay * len * 0.22 + py * hw * 0.7);
+    g.lineTo(bx, by);
+    g.lineTo(bx - ax * len * 0.22 - px * hw * 0.7, by - ay * len * 0.22 - py * hw * 0.7);
+    g.stroke();
+  }
+}
+
 function drawWindTrack(g, R, L, w, h, tNow) {
   const W = R.wind;
   const moving = !!(W && W.kph > 0 && W.ang != null);
   const ax = moving ? W.x : 0, ay = moving ? W.y : 0;
   const px = moving ? -W.y : 0, py = moving ? W.x : 0;
-  const col = !moving ? PAL.ink3 : W.kind === 'head' ? PAL.red2 : W.kind === 'tail' ? PAL.teal : PAL.gold2;
-  /* the air itself: thin streaks crossing the map downwind, each with a
-     bright head, so the direction reads even before you find a flag */
-  if (moving) {
-    const strength = clamp(W.kph / 22, 0, 1);
-    const nS = 7 + Math.round(strength * 4);
-    const span = w + h + 220;
+  const rgb = !moving ? '109,95,75' : W.kind === 'head' ? '158,42,30' : W.kind === 'tail' ? '29,95,119' : '178,121,26';
+  const strength = moving ? clamp(W.kph / 22, 0, 1) : 0;
+  const bands = L.windBands || [];
+  let arrows = 0;
+  g.save();
+  g.lineCap = 'round';
+  for (const b of bands) {
+    const bw = b.x1 - b.x0, bh = b.y1 - b.y0;
+    const horiz = bw >= bh * 1.25;
+    const along = horiz ? bw : bh;
+    const n = clamp(Math.round(along / 88), 2, 6);
+    /* v2.0: size the arrow to the band along the axis it actually points, so
+       it uses the margin it has and never spills out of the clip */
+    const ux = Math.abs(moving ? ax : 0.55), uy = Math.abs(moving ? ay : 0.35);
+    const len = moving
+      ? Math.max(6, Math.min(26, (bw * 0.86) / Math.max(0.32, ux), (bh * 0.86) / Math.max(0.32, uy)))
+      : Math.max(6, Math.min(14, Math.min(bw, bh) * 0.45));
     g.save();
-    g.lineCap = 'round';
-    for (let k = 0; k < nS; k++) {
-      const h1 = ((k * 53) % 97) / 97, h2 = ((k * 31 + 11) % 89) / 89;
-      const len = 26 + 54 * strength;
-      const drift = tNow * (16 + 40 * strength);
-      const x0 = (h1 * w + ax * drift + span * 3) % span - 110;
-      const y0 = (h2 * h + ay * drift + span * 3) % span - 110;
-      g.strokeStyle = 'rgba(255,252,240,' + (0.09 + 0.11 * strength).toFixed(3) + ')';
-      g.lineWidth = 1.1;
-      g.beginPath();
-      g.moveTo(x0, y0);
-      g.lineTo(x0 + ax * len, y0 + ay * len);
-      g.stroke();
-      g.strokeStyle = 'rgba(255,255,250,' + (0.14 + 0.16 * strength).toFixed(3) + ')';
-      g.lineWidth = 1.6;
-      g.beginPath();
-      g.moveTo(x0 + ax * len * 0.55, y0 + ay * len * 0.55);
-      g.lineTo(x0 + ax * len, y0 + ay * len);
-      g.stroke();
-    }
-    g.restore();
-  }
-  /* the flags */
-  for (const f of L.flags || []) {
-    const pole = clamp(L.rw * 0.95, 7, 16);
-    const size = clamp(L.rw * 0.76, 6, 13);
-    /* keep the flag and its arrow on the map: a cut-off arrow at the edge
-       reads as a stray mark, so the base is nudged in and the tip clamped */
-    const bx0 = clamp(f.X + f.nx * pole, 13, w - 13);
-    const by0 = clamp(f.Y + f.ny * pole, 13, h - 13);
-    const bx = bx0, by = by0;
-    g.save();
-    g.strokeStyle = 'rgba(27,23,18,0.72)';
-    g.lineWidth = Math.max(1.2, L.rw * 0.06);
-    g.beginPath();
-    g.moveTo(f.X, f.Y);
-    g.lineTo(bx, by);
-    g.stroke();
-    g.fillStyle = 'rgba(27,23,18,0.65)';
-    g.beginPath(); g.arc(f.X, f.Y, Math.max(1.2, L.rw * 0.07), 0, 6.283); g.fill();
-    if (moving) {
-      /* an arrow off the pole top, pointing downwind, with two gusts behind it:
-         at map scale a wedge of colour says nothing, an arrow says which way */
-      const gust = 0.90 + 0.10 * Math.sin(tNow * (4.4 + (f.k % 3) * 0.9) + f.k * 1.3);
-      const tipD = size * 1.7 * gust;
-      const tipx = clamp(bx + ax * tipD, 5, w - 5), tipy = clamp(by + ay * tipD, 5, h - 5);
-      const hw = size * 0.52;
-      g.globalAlpha = 0.95;
-      g.strokeStyle = col;
-      g.lineWidth = Math.max(1.3, L.rw * 0.075);
-      g.lineCap = 'round'; g.lineJoin = 'round';
-      g.beginPath();
-      g.moveTo(bx, by);
-      g.lineTo(tipx, tipy);
-      g.stroke();
-      g.beginPath();
-      g.moveTo(tipx - ax * size * 0.60 + px * hw, tipy - ay * size * 0.60 + py * hw);
-      g.lineTo(tipx, tipy);
-      g.lineTo(tipx - ax * size * 0.60 - px * hw, tipy - ay * size * 0.60 - py * hw);
-      g.stroke();
-      /* two gusts chasing off downwind, fading as they go */
-      for (let k = 0; k < 2; k++) {
-        const run = size * 3.2;
-        const ph = (tNow * 17 + k * 8 + f.k * 5) % run;
-        const gx = bx + ax * (size * 1.1 + ph), gy = by + ay * (size * 1.1 + ph);
-        const wd = size * 0.38;
-        g.globalAlpha = 0.55 * (1 - ph / run);
-        g.strokeStyle = col;
-        g.lineWidth = Math.max(0.9, L.rw * 0.05);
+    g.beginPath(); g.rect(b.x0, b.y0, bw, bh); g.clip();
+    for (let k = 0; k < n; k++) {
+      const t = (k + 0.5) / n;
+      const cx = horiz ? b.x0 + bw * t : (b.x0 + b.x1) / 2;
+      const cy = horiz ? (b.y0 + b.y1) / 2 : b.y0 + bh * t;
+      if (moving) drawWindArrow(g, cx, cy, ax, ay, px, py, len, rgb, 0.32 + 0.16 * strength, tNow, k);
+      else {
+        /* calm: a few limp marks on the same edge, so "no wind" is something
+           you can see and not only a number in the HUD */
+        g.strokeStyle = 'rgba(' + rgb + ',0.24)';
+        g.lineWidth = 1.2;
         g.beginPath();
-        g.moveTo(gx - ax * size * 0.38 - px * wd, gy - ay * size * 0.38 - py * wd);
-        g.lineTo(gx, gy);
-        g.lineTo(gx - ax * size * 0.38 + px * wd, gy - ay * size * 0.38 + py * wd);
+        g.moveTo(cx - len * 0.30, cy);
+        g.quadraticCurveTo(cx, cy + len * 0.42, cx + len * 0.16, cy + len * 0.30);
         g.stroke();
       }
-    } else {
-      /* calm: the flag hangs limp off the pole */
-      g.strokeStyle = 'rgba(109,95,75,0.85)';
-      g.lineWidth = Math.max(1.2, L.rw * 0.05);
-      g.beginPath();
-      g.moveTo(bx, by);
-      g.quadraticCurveTo(bx + size * 0.18, by + size * 0.55, bx + size * 0.10, by + size * 0.95);
-      g.stroke();
+      arrows++;
     }
     g.restore();
   }
+  g.restore();
+  R._windPaint = { moving, arrows, bands: bands.length, trackBox: L.trackBox || null };
 }
 
 /* a pass is felt: a double ring and a burst of spokes off the car, plus a
@@ -1243,10 +1257,17 @@ function drawRace(cv, R, tNow, dpr) {
   drawZoneFlow(g, R, L, tNow);
   drawWindTrack(g, R, L, w, h, tNow);
   /* read back by the tests: what the map is actually showing this frame */
+  const wp = R._windPaint || {};
   R._vis = {
-    flags: (L.flags || []).length,
+    windBands: (L.windBands || []).length,
+    windRects: (L.windBands || []).map(b => ({ x0: +b.x0.toFixed(1), y0: +b.y0.toFixed(1), x1: +b.x1.toFixed(1), y1: +b.y1.toFixed(1) })),
+    windArrows: wp.arrows || 0,
+    windMoving: !!wp.moving,
+    windOutside: !!(L.windBands || []).length && wp.bands === (L.windBands || []).length,
+    trackBox: L.trackBox || null,
     wind: (R.wind && R.wind.kph > 0) ? R.wind.kind : 'calm',
     hot: +(clamp(((R.cond ? R.cond.surf : 30) - 32) / 14, 0, 1)).toFixed(2),
+    warmAlpha: +(0.045 + 0.115 * clamp(((R.cond ? R.cond.surf : 30) - 24) / 22, 0, 1)).toFixed(3),
     cold: +(clamp((26 - (R.cond ? R.cond.surf : 30)) / 8, 0, 1)).toFixed(2),
     wet: +(R.weather.wet || 0).toFixed(2),
     zones: (L.zonePaints || []).length,
@@ -1412,6 +1433,9 @@ function drawRace(cv, R, tNow, dpr) {
     g.fillText(txt, bx, by + 1.4);
     g.restore();
   }
+  /* v2.0: where the number badges ended up, so a test can prove the wind
+     margin never runs under one */
+  R._badgePts = placed.slice();
   // skid marks, smoke, sparks, and the pass pop-ups over the cars
   drawParts(g, R, p, rw);
   drawPops(g, R, p);

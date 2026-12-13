@@ -811,3 +811,21 @@ h2.sec small { font-family: var(--fb); font-size: 10px; font-weight: 500; color:
 .gpKing b { font-family: var(--fh); font-size: 10.5px; color: var(--ink); }
 .gpKing i { font-style: normal; font-family: var(--fn); font-size: 8.5px; letter-spacing: .04em; color: var(--gold2, #b2791a); }
 .gpKing span { margin-left: auto; font-family: var(--fn); font-size: 9px; letter-spacing: .02em; color: var(--ink3); }
+
+/* ===== v2.0: the season rival ===== */
+/* one name on the board carries a gold diamond: the man directly above you in
+   the table, or the man chasing you once you lead */
+.gRival { margin-top: 4px; font-family: var(--fn); font-size: 9.5px; letter-spacing: .03em; color: var(--gold2, #b2791a); border-top: 1px dashed rgba(27,23,18,.3); padding-top: 3px; }
+.gRival b { font-family: var(--fh); font-size: 10.5px; color: var(--ink); }
+.tower li.rv .tp, .tower li.rv .tn { color: var(--gold2, #b2791a); }
+.tower .rvm { font-style: normal; font-size: 7px; line-height: 1; color: var(--gold2, #b2791a); flex: 0 0 auto; }
+.battleChip.rival { background: var(--gold); color: var(--ink); border-color: var(--ink); }
+.rmRival { font-size: 10px; font-weight: 500; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink2); margin-top: 2px; font-family: var(--fb); border-left: 3px solid var(--gold); padding: 2px 4px 2px 5px; background: rgba(217,154,43,.10); }
+.rmRival::before { content: '◆ '; color: var(--gold2, #b2791a); }
+.rmRival b { font-family: var(--fb); font-weight: 700; font-size: 10px; color: var(--ink); }
+.standings h3 small { font-family: var(--fb); font-size: 8.5px; font-weight: 500; color: var(--gold2, #b2791a); letter-spacing: 0; margin-left: 4px; }
+.sRow2.rv { background: rgba(217,154,43,.12); box-shadow: inset 2px 0 0 var(--gold); }
+.sRow2.rv b { color: var(--gold2, #b2791a); }
+.rvD { font-style: normal; font-size: 8px; color: var(--gold2, #b2791a); margin-right: 3px; }
+.gpBtl.dnf { color: var(--ink2); }
+.gpBtl.dnf b { color: var(--red2); }

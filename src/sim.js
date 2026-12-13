@@ -175,6 +175,9 @@ function createRace(cfg) {
     battleN: 0, battleW: 0, battleL: 0, battleLog: [], duel: null,
     /* v1.9: the moment a fight was decided, felt on the map */
     flash: null,
+    /* v2.0: the season rival — one name on the timing board that means more
+       than a position. cosmetic only: it never touches pace or risk. */
+    rivalName: cfg.rivalName || null, rivalPasses: 0, rivalLost: 0,
     /* v1.8: the day's surface heat and wind */
     cond: cfg.cond || (typeof condFor === 'function' ? condFor(cfg.seed, cfg.track) : null),
     /* v1.9: the same wind, as a vector on the map, so the flags and streaks
@@ -1078,8 +1081,11 @@ function closeDuel(R, duel) {
 }
 function resultPop(R, win, other) {
   const p = R.player;
+  /* v2.0: a fight with the season rival is called by name */
+  const rival = !!R.rivalName && other.name === R.rivalName;
   R.pops.push({
-    s: p.s, off: (p.lane || 0) * 18, text: win ? 'BATTLE WON' : 'BATTLE LOST',
+    s: p.s, off: (p.lane || 0) * 18,
+    text: rival ? (win ? 'RIVAL BEATEN' : 'RIVAL LOST') : (win ? 'BATTLE WON' : 'BATTLE LOST'),
     sub: other.name, t: R.t, life: 2.6, col: win ? PAL.gold : PAL.red, dy: 22,
     big: !!win, ring: true
   });
@@ -1144,8 +1150,17 @@ function resolvePass(R, c) {
     if (c.isPlayer) {
       R.overtakes++;
       const p = posOf(R, c);
-      R.radio.push({ lap: c.lap + 1, text: fmt(RADIO.overtake[Math.floor(R.rng() * 3)], { p, n: josa(tgt.name, '을', '를') }) });
-      R.highlight = { t: R.t, type: 'pass', other: tgt.name, to: p };
+      /* v2.0: taking the season rival's place is its own sentence */
+      const rival = !!R.rivalName && tgt.name === R.rivalName;
+      if (rival) {
+        R.rivalPasses = (R.rivalPasses || 0) + 1;
+        R.pops.push({
+          s: c.s, off: (c.lane || 0) * 18, text: 'RIVAL PASSED', sub: tgt.name,
+          t: R.t, life: 2.6, col: PAL.gold2, dy: 26, big: true, ring: true
+        });
+        R.flash = { t0: nowMs(), win: true, rival: true };
+      }
+      R.highlight = { t: R.t, type: 'pass', other: tgt.name, to: p, rival };
       if (R.sc.active || (R.sc.justEnded || 0) > 0) R.stats.flips++;
       /* ---- consecutive passes: 2x COMBO!, 3x STREAK! — charge and cash ---- */
       if (R.t - (R.comboT == null ? -99 : R.comboT) < 16) R.combo = Math.min(9, (R.combo || 1) + 1);
@@ -1168,12 +1183,28 @@ function resolvePass(R, c) {
             t0: (typeof performance !== 'undefined' ? performance.now() : 0), dur: 1200, kind: 'combo'
           };
         }
+        /* a long combo says its piece first, then the rival gets the last
+           word — the pit wall should end on the man who matters */
         R.radio.push({ lap: c.lap + 1, text: R.combo >= 3 ? R.combo + '연속 추월! 니트로가 차오릅니다.' : '연속 추월 — 콤보 보너스 ' + bonus + '.' });
         AUD.play('combo');
       }
+      /* one roll for the line, taken whether or not the rival is the subject:
+         the radio text is cosmetic, and the race's random stream must not
+         change just because the pit wall says a different sentence */
+      const ovLine = RADIO.overtake[Math.floor(R.rng() * 3)];
+      R.radio.push({ lap: c.lap + 1, text: fmt(rival ? RADIO.rivalPass[0] : ovLine,
+        { p, n: josa(tgt.name, '을', '를') }) });
     } else if (tgt.isPlayer) {
       const p = posOf(R, tgt);
-      R.radio.push({ lap: tgt.lap + 1, text: fmt(RADIO.passed[0], { p, n: c.name }) });
+      const rival = !!R.rivalName && c.name === R.rivalName;
+      if (rival) {
+        R.rivalLost = (R.rivalLost || 0) + 1;
+        R.pops.push({
+          s: tgt.s, off: (tgt.lane || 0) * 18, text: 'RIVAL LOST', sub: c.name,
+          t: R.t, life: 2.4, col: PAL.red2, dy: 24, big: true, ring: true
+        });
+      }
+      R.radio.push({ lap: tgt.lap + 1, text: fmt(rival ? RADIO.rivalPassed[0] : RADIO.passed[0], { p, n: c.name }) });
     }
   } else {
     c.press = -0.5;
@@ -1241,6 +1272,8 @@ function finishRace(R) {
     dmg: Math.round(p.dmg), pits: p.pitCount, comp: p.tyre.comp,
     weather: { type: R.weather.type, wet: R.weather.wet, rain: R.stats.rain },
     stats: R.stats,
+    rival: R.rivalName || null,
+    rivalPasses: R.rivalPasses || 0, rivalLost: R.rivalLost || 0,
     order: R.order.map(c => ({
       id: c.id, name: c.name, team: c.team, pos: c.pos, dnf: !!c.dnf,
       time: c.finished ? c.finishTime : null, pits: c.pitCount, img: c.img,

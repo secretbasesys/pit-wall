@@ -423,5 +423,8 @@ const RADIO = {
   battle: ['{n} 접전 — 붙어 있습니다.', '{n} 바로 뒤에 붙었습니다. 라인을 지키세요.'],
   /* v1.8: how the fight ended, said once, only when it lasted */
   battleWin: ['접전 승리 — {n} 막아냈습니다.', '자리를 지켰습니다. {n} 떼어냈습니다.'],
-  battleLost: ['접전 패 — {n}에게 자리를 내줬습니다.', '{n}에게 밀렸습니다. 다시 붙으세요.']
+  battleLost: ['접전 패 — {n}에게 자리를 내줬습니다.', '{n}에게 밀렸습니다. 다시 붙으세요.'],
+  /* v2.0: the one name on the pit wall that is not just another car */
+  rivalPass: ['라이벌 {n} 제쳤습니다! 이번 레이스 {p}위.', '라이벌을 앞섰습니다 — {n}, {p}위로 올라섭니다.'],
+  rivalPassed: ['라이벌 {n}에게 자리를 내줬습니다. {p}위 — 다시 붙으세요.', '라이벌에게 밀렸습니다. {p}위입니다.']
 };

@@ -238,6 +238,13 @@ const UI = {
     const cnArrow = cn.wind === 'head' ? '⇠' : cn.wind === 'tail' ? '⇢' : cn.wind === 'cross' ? '⇅' : '·';
     const tgt = targetFor(run);
     const grace = cutGraceLeft(run);
+    /* v2.0: the name this season is measured against */
+    const rv = seasonRival(run);
+    const rvLine = rv
+      ? (rv.preseason
+        ? `시즌 라이벌 <b>${esc(rv.name)}</b> · 개막전 — 필드에서 가장 강한 상대`
+        : `시즌 라이벌 <b>${esc(rv.name)}</b> · ${rv.gap ? rv.gap + '점 ' + (rv.chasing ? '뒤' : '앞') : '동점'} (P${rv.pos})${rv.chasing ? ' — 추격당하는 중' : ' — 이번 레이스에서 앞서면'}`)
+      : '';
     const rows = [
       ['engine', '엔진'], ['tyre', '타이어'], ['aero', '에어로'], ['fuel', '연료'], ['pit', '피트']
     ].map(([k, label]) => {
@@ -324,6 +331,7 @@ const UI = {
             <div class="gSmall">계약선 ${CUT[Math.min(run.round + 1, 7)]}점 · 현재 ${run.points}점 · ${tgt.met ? '이미 넘었습니다 — 더 벌어두세요' : tgt.need + '점 필요'}
               ${!tgt.met && grace ? `<br>남은 유예 ${grace}레이스 — 미달이면 상금 40% 삭감` : (!tgt.met ? `<br>미달이면 경고 ${(run.strikes || 0) + 1}회${(run.strikes || 0) >= 1 ? ' · 계약 종료' : ''}` : '')}</div>
             ${sp ? `<div class="gSpon">스폰서 ${esc(sp.name)} · ${esc(sp.line)} · ${run.sponsorLeft || 1}레이스 남음 · 성공 ${run.sponsorHits || 0}회 → +${won(sp.bonus)}</div>` : ''}
+            ${rvLine ? `<div class="gRival">${rvLine}</div>` : ''}
             ${run.adapt && run.adapt.left > 0 ? `<div class="gAdapt">새 드라이버 적응 ${run.adapt.left}레이스 남음 — 페이스 −3%</div>` : ''}
           </div>
           <div class="wxStrip">
@@ -620,8 +628,16 @@ const UI = {
     const allStand = Object.entries(run.standings).map(([k, v]) => ({ name: k === '__player' ? driverById(run.driver).name : k, pts: v, me: k === '__player' }))
       .sort((x, y) => y.pts - x.pts);
     const meIdx = allStand.findIndex(x => x.me);
+    /* v2.0: the gold diamond is the season rival, wherever it is on the table;
+       it never falls out of the five rows just because it is far down */
+    const rvNow = out.rivalNext || null;
+    const isRv = (s) => !!rvNow && !s.me && s.name === rvNow;
+    const rvIdx = allStand.findIndex(s => isRv(s));
     let standings = allStand.slice(0, 5);
-    if (meIdx >= 5) standings = allStand.slice(0, 4).concat([allStand[meIdx]]);
+    const extra = [];
+    if (meIdx >= 5) extra.push(allStand[meIdx]);
+    if (rvIdx >= 5) extra.push(allStand[rvIdx]);
+    if (extra.length) standings = allStand.slice(0, Math.max(1, 5 - extra.length)).concat(extra);
     /* sponsor contract block: the live deal first, then the market */
     const cur = sponsorState(run);
     const spOffers = sponsorOffers(run);
@@ -670,6 +686,7 @@ const UI = {
               <div class="rmGap">${a ? `<b>${gapSign}${gapAbs}</b><span>초</span><i>· ${out.pos === 1 ? '2위와의 차' : '우승자와의 차'}</i>` : `<b>리타이어</b><i>· ${out.res && out.res.dnf ? esc(out.res.dnf.reason) : ''}</i>`}</div>
               <div class="rmLine"><b>+${out.pts}점</b> · 상금 ${won(out.prize)} · ★${out.trophies}</div>
               <div class="rmLine">추월 <b>${out.passes || 0}</b>회 · 접전 <b>${(out.battles && out.battles.n) || 0}</b>회${out.battles && out.battles.n ? ` · 승 ${out.battles.w} / 패 ${out.battles.l}` : ''}${out.battleMax ? ` · 최장 ${out.battleMax.toFixed(1)}초` : ''}</div>
+              ${out.rivalLine ? `<div class="rmRival">시즌 라이벌 <b>${esc(out.rivalLine.name)}</b> ${out.rivalLine.dnf ? '리타이어' : 'P' + out.rivalLine.pos} — ${out.rivalLine.ahead ? '이번 레이스에서 앞섰습니다' : '뒤졌습니다'}${out.rivalPasses ? ` · 추월 ${out.rivalPasses}회` : ''}</div>` : ''}
               ${out.overtakeKing ? `<div class="rmKing">필드 추월왕 <b>${esc(out.overtakeKing.name)}</b> · ${out.overtakeKing.n}회${out.overtakeKing.isPlayer ? '<i>내가 최다 추월</i>' : ''}</div>` : ''}
               ${out.bonus ? `<div class="rmBonus">보너스 +${won(out.bonus)}<i>콤보 ${won(out.comboBonus || 0)} · 패스티스트 랩 ${won(out.fastestBonus || 0)}${out.passBonus ? ' · 최다 추월 ' + won(out.passBonus) : ''}</i></div>` : ''}
             </div>
@@ -695,8 +712,8 @@ const UI = {
           ${drCards ? `<h2 class="sec">드라이버 시장 <small>보유 ${won(run.money)} · 교체하면 적응 기간</small></h2>
             <div class="drList">${drCards}</div>` : ''}
           <div class="standings">
-            <h3>시즌 순위</h3>
-            ${standings.map((s, i) => `<div class="sRow2 ${s.me ? 'me' : ''}"><span>${i + 1}</span><b>${esc(s.name)}</b><i>${s.pts}</i></div>`).join('')}
+            <h3>시즌 순위 <small>◆ 시즌 라이벌</small></h3>
+            ${standings.map((s, i) => `<div class="sRow2 ${s.me ? 'me' : ''} ${isRv(s) ? 'rv' : ''}"><span>${i + 1}</span><b>${isRv(s) ? '<em class="rvD">◆</em>' : ''}${esc(s.name)}</b><i>${s.pts}</i></div>`).join('')}
           </div>
         </div>
         <div class="foot">
@@ -763,7 +780,9 @@ const UI = {
             <div><b>${gp.weather.rain ? '비' : '건조'}${gp.cond ? ' · ' + gp.cond.surf + '℃' : ''}</b><span>오늘의 날씨</span></div>
             <div><b>${out.pos}</b><span>순위</span></div>
           </div>
-          ${out.battles ? `<p class="gpBtl">접전 <b>${out.battles.n}</b>회${out.battles.n ? ` · 승 ${out.battles.w} / 패 ${out.battles.l}` : ''}${out.battleMax ? ` · 최장 ${out.battleMax.toFixed(1)}초` : ''}</p>` : ''}
+          ${out.dnf
+            ? `<p class="gpBtl dnf">리타이어 <b>L${(out.res && out.res.dnf && out.res.dnf.lap) || '—'}</b> · ${esc(dnfText(out.res))}${out.battles && out.battles.n ? ` · 접전 ${out.battles.n}회` : ''}</p>`
+            : (out.battles ? `<p class="gpBtl">접전 <b>${out.battles.n}</b>회${out.battles.n ? ` · 승 ${out.battles.w} / 패 ${out.battles.l}` : ''}${out.battleMax ? ` · 최장 ${out.battleMax.toFixed(1)}초` : ''}</p>` : '')}
           ${out.overtakeKing ? `<div class="gpKing">필드 추월왕 <b>${esc(out.overtakeKing.name)}</b> · ${out.overtakeKing.n}회${out.overtakeKing.isPlayer ? '<i>내가 최다 추월</i>' : ''}<span>내 추월 ${out.passes || 0}회</span></div>` : ''}
           <h2 class="sec">오늘의 기록</h2>
           <div class="gpBest">
@@ -773,7 +792,7 @@ const UI = {
           </div>
           <div class="standings gpList">
             <h3>결과</h3>
-            ${out.res.order.map(o => `<div class="sRow2 ${o.isPlayer ? 'me' : ''}"><span>${o.pos}</span><b>${esc(o.name)}</b><i>${o.dnf ? 'OUT' : (o.time != null ? fmtTime(o.time) : '')}</i></div>`).join('')}
+            ${out.res.order.map(o => `<div class="sRow2 ${o.isPlayer ? 'me' : ''}"><span>${o.pos}</span><b>${esc(o.name)}</b><i>${o.dnf ? 'OUT' : (o.time != null ? fmtTime(o.time) : (out.dnf ? 'L' + (o.laps || 0) : ''))}</i></div>`).join('')}
           </div>
         </div>
         <div class="foot">
@@ -796,6 +815,8 @@ const UI = {
     if (!run.hallSaved) { run.hallSaved = 1; pushHall(rec); saveRun(); }
     const M = APP.meta;
     const canBuy = UNLOCKS.filter(u => !hasUnlock(u)).slice(0, 3);
+    const rv = seasonRival(run);
+    const isRv = (o) => !!rv && !o.me && o.name === rv.name;
     AUD.play(passed ? 'win' : 'lose');
     const driver = driverById(run.driver), chassis = chassisById(run.chassis);
     this.mount(`
@@ -812,11 +833,12 @@ const UI = {
             <div><b>${rec.wins} · ${rec.pods}</b><span>우승 · 포디움</span></div>
             <div><b>${rec.bestLap ? fmtTime(rec.bestLap) : '—'}</b><span>최고 랩</span></div>
           </div>
-          <h2 class="sec">최종 순위 <small>10명 · 시즌 포인트</small></h2>
+          <h2 class="sec">최종 순위 <small>10명 · 시즌 포인트${rv ? ' · ◆ 시즌 라이벌' : ''}</small></h2>
           <div class="standings endStand">
-            ${sum.order.map((o, i) => `<div class="sRow2 ${o.me ? 'me' : ''}">
-              <span>${i + 1}</span><b>${esc(o.name)}</b><i>${o.pts}점</i></div>`).join('')}
+            ${sum.order.map((o, i) => `<div class="sRow2 ${o.me ? 'me' : ''} ${isRv(o) ? 'rv' : ''}">
+              <span>${i + 1}</span><b>${isRv(o) ? '<em class="rvD">◆</em>' : ''}${esc(o.name)}</b><i>${o.pts}점</i></div>`).join('')}
           </div>
+          ${rv ? `<p class="rmRival">시즌 라이벌 <b>${esc(rv.name)}</b>${rv.preseason ? ' — 개막전 가장 강한 상대' : ` 최종 P${rv.pos} · ${rv.myPts}점 대 ${rv.pts}점`}</p>` : ''}
           <div class="endCard">
             <div class="ecRow"><span>시즌 ${run.season} · ${esc(driver.name)} · ${esc(chassis.name)}</span><b>${rec.races}레이스</b></div>
             <div class="ecRow"><span>획득 부품</span><b>${rec.parts}종 보유</b></div>
@@ -996,6 +1018,15 @@ function fmtWx(R) {
   if (R.cond) t += ' · 노면 ' + R.cond.surf + '℃ · ' + WIND[R.cond.wind].name + (R.cond.kph ? ' ' + R.cond.kph + 'km/h' : '');
   return t;
 }
+/* v2.0: a retirement is a cause, not just a missing result — the grand prix
+   card says why the car stopped instead of leaving only a pile of losses */
+function dnfText(res) {
+  const r = res && res.dnf ? res.dnf.reason : '';
+  if (r === '손상') return '손상 누적 — 접촉이 쌓여 차가 멈췄습니다';
+  if (r === '기계') return '기계 고장 — 내구 부품으로 줄일 수 있습니다';
+  if (r === '기권') return '기권 — 레이스를 포기했습니다';
+  return '차를 세웠습니다';
+}
 function whyNote(a, out) {
   if (!a) return '';
   if (out && out.dnf) return '';
@@ -1164,14 +1195,16 @@ const RACEUI = {
           const dCls = fresh ? (c.posD > 0 ? ' up' : ' dn') : '';
           /* ---- v1.7 battle: the two cars in the fight are called out ---- */
           const btl = !!(R.battle && !c.dnf && (c.isPlayer || R.battle.car === c));
+          /* v2.0: the season rival keeps a gold diamond on the board */
+          const rv = !c.isPlayer && !!R.rivalName && c.name === R.rivalName;
           const tyre = TIRE[c.tyre.comp] || TIRE.M;
           const tyreInk = c.tyre.comp === 'H' ? '#1b1712' : '#fff8ec';
           const bar = c.dnf ? 0 : clamp(1 - (gaps[oi] || 0) / maxGap, 0, 1) * 100;
-          return `<li class="${c.isPlayer ? 'me' : ''} ${c.dnf ? 'out' : ''}${dm}${btl ? ' btl' : ''}">
+          return `<li class="${c.isPlayer ? 'me' : ''} ${c.dnf ? 'out' : ''}${dm}${btl ? ' btl' : ''}${rv ? ' rv' : ''}">
             <i class="gb" style="width:${bar.toFixed(0)}%"></i>
             <span class="tp">${c.pos}</span>
             <span class="td${btl ? ' bt' : dCls}">${btl ? 'VS' : dTxt}</span>
-            <span class="tn"><i class="tnm" style="background:${c.isPlayer ? PAL.red : c.col}"></i>${esc(c.name)}${btl && c.isPlayer && R.battle ? `<em class="btlN">${R.battle.gapS.toFixed(2)}</em>` : ''}</span>
+            <span class="tn"><i class="tnm" style="background:${c.isPlayer ? PAL.red : c.col}"></i>${rv ? `<em class="rvm" title="시즌 라이벌">◆</em>` : ''}${esc(c.name)}${btl && c.isPlayer && R.battle ? `<em class="btlN">${R.battle.gapS.toFixed(2)}</em>` : ''}</span>
             <span class="tc${!c.dnf && c.wear > 0.85 ? ' lim' : ''}" style="background:${tyre.color};color:${tyreInk}">${c.pitT > 0 ? '·' : tyre.short}</span>
             <span class="ti" title="${bd.t}">${bd.ic}</span>
             <span class="tg">${gap}</span>
@@ -1296,9 +1329,11 @@ const RACEUI = {
     if (bc) {
       const B = R.battle;
       const onB = !!(B && !p.dnf && R.phase !== 'grid');
-      bc.textContent = onB ? '⚔ ' + B.car.name + ' ' + B.gapS.toFixed(2) + '초 ' + (B.ahead ? '앞' : '뒤') +
+      const isRv = !!(onB && R.rivalName && B.car.name === R.rivalName);
+      bc.textContent = onB ? (isRv ? '⚔ 라이벌 ' : '⚔ ') + B.car.name + ' ' + B.gapS.toFixed(2) + '초 ' + (B.ahead ? '앞' : '뒤') +
         (R.battleN ? ' · ' + R.battleW + '승' + R.battleL + '패' : '') : '';
       bc.classList.toggle('on', onB);
+      bc.classList.toggle('rival', isRv);
     }
     // hint
     const hint = document.getElementById('hintChip');

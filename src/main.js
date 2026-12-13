@@ -99,6 +99,7 @@ function makeRivalsStandings(run) {
   run.standings = {};
   run.rivals.forEach(r => { const d = driverById(r.driver); run.standings[d ? d.name : r.driver] = 0; });
   run.standings.__player = 0;
+  run.rival = (seasonRival(run) || {}).name || null;
 }
 /* older saves keyed the table by driver id as well as by name, which listed
    everybody twice and pushed the player's season position down. rebuild it
@@ -126,6 +127,63 @@ function sanitizeStandings(run) {
   run.standings = next;
 }
 function runPlayerDriver(run) { return run.driver || 'han'; }
+
+/* ---------- v2.0: the season rival ----------
+   One name on the board that is not just another car. The rival is the man
+   directly above the player in the season table — the one he has to catch —
+   and, once he leads, the man directly below him, because a leader is chased.
+   It is worked out from the standing alone, so the setup screen, the race,
+   the result and the final table all agree; it only ever adds colour, never
+   pace, so the field stays fair. */
+function rivalStrength(run, name) {
+  if (!run || !run.rivals) return -1;
+  const r = run.rivals.find(x => {
+    const d = driverById(x.driver);
+    return d ? d.name === name : x.driver === name;
+  });
+  return r ? (r.bonus || 0) : -1;
+}
+function seasonRival(run) {
+  if (!run || run.gp) return null;
+  sanitizeStandings(run);
+  const drv = driverById(run.driver);
+  const myName = drv ? drv.name : '나';
+  const rows = Object.keys(run.standings || {}).map(k => ({
+    name: k === '__player' ? myName : k, pts: run.standings[k] || 0, me: k === '__player'
+  }));
+  if (rows.length < 2) return null;
+  /* before a wheel has turned every name is on nil: the rival is then the
+     strongest car in the field, the favourite the season is measured against */
+  if (rows.every(r => r.pts === 0)) {
+    const pool = rows.filter(r => !r.me).sort((a, b) => rivalStrength(run, b.name) - rivalStrength(run, a.name));
+    const pick = pool[0];
+    if (!pick) return null;
+    return { name: pick.name, pts: 0, pos: 0, mePos: rows.length, myPts: 0, gap: 0,
+      chasing: false, lead: false, preseason: true };
+  }
+  rows.sort((a, b) => (b.pts - a.pts)
+    || (a.me === b.me ? (rivalStrength(run, b.name) - rivalStrength(run, a.name)) : (a.me ? 1 : -1)));
+  const i = rows.findIndex(o => o.me);
+  if (i < 0) return null;
+  const above = i > 0 ? rows[i - 1] : null;
+  const below = i + 1 < rows.length ? rows[i + 1] : null;
+  const pick = above || below;
+  if (!pick) return null;
+  const gap = Math.abs(pick.pts - rows[i].pts);
+  return {
+    name: pick.name, pts: pick.pts, pos: rows.indexOf(pick) + 1, mePos: i + 1,
+    myPts: rows[i].pts, gap, chasing: !above, lead: !above
+  };
+}
+/* the rival's place in one race's classification, for the result screen */
+function rivalRaceLine(R, out) {
+  const name = out && out.rival ? out.rival : null;
+  if (!name || !out || !out.res || !out.res.order) return null;
+  const ro = out.res.order.find(o => !o.isPlayer && o.name === name);
+  if (!ro) return null;
+  const ahead = out.dnf ? false : (ro.dnf ? true : out.pos < ro.pos);
+  return { name, pos: ro.pos, dnf: !!ro.dnf, mePos: out.pos, ahead };
+}
 
 function teamChassis(carName) {
   return CHASSIS.find(c => c.name === carName) || CHASSIS[0];
@@ -440,7 +498,9 @@ function startRace(setup, opts) {
     rivals: rivalEntries(run, opts.round != null ? opts.round : run.round).map((r, i) =>
       Object.assign({}, r, { plan: rivalPlans(run, track, laps)[i] })),
     /* v1.8: the surface heat and the wind are part of the race, from the seed */
-    cond: condFor(seed, track)
+    cond: condFor(seed, track),
+    /* v2.0: the season rival runs in this race, by name only */
+    rivalName: (seasonRival(run) || {}).name || null
   };
   const R = createRace(cfg);
   R.fuelMul = sm0.fuel;
@@ -782,6 +842,8 @@ function finishRunRound(R) {
   if (pos === 1) tw += 14;
   if (res.dnf) tw = 3;
   run.trophies += tw;
+  /* the rival you race next time is the man next to you in the new table */
+  run.rival = (seasonRival(run) || {}).name || null;
   APP.meta.trophies += tw;
   APP.meta.races++;
   if (pos === 1) APP.meta.wins++;
@@ -793,8 +855,11 @@ function finishRunRound(R) {
   const out = { pos, pts, prize, trophies: tw, dnf: res.dnf, track, analysis, res, cutNote, sponsorOut, money: run.money, bonus, comboBonus: Math.round(R.comboBonus || 0), fastestBonus: Math.round(R.fastestBonus || 0),
     passBonus, passKing, passes: myPasses, battleMax: Math.round((R.battleMax || 0) * 10) / 10,
     battles: { n: R.battleN || 0, w: R.battleW || 0, l: R.battleL || 0 },
-    overtakeKing, cond: R.cond || null,
+    overtakeKing, cond: R.cond || null, rival: R.rivalName || null,
+    rivalNext: run.rival || null,
+    rivalPasses: R.rivalPasses || 0, rivalLost: R.rivalLost || 0,
     syn: (R.player.spec.syn || []).map(s => s.name) };
+  out.rivalLine = rivalRaceLine(R, out);
   run.lastResult = out;
   saveMeta(); saveRun();
   return out;
