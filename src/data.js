@@ -376,9 +376,18 @@ const ACHS = [
   { id: 'overtake20', name: '추월 본능', desc: '한 레이스에서 20번 추월한다' }
 ];
 
+/* Korean particle after a name: the final consonant decides it, so the radio
+   says "서유나를" and "강태오를", never "서유나을(를)" */
+function josa(name, withBatchim, without) {
+  const t = String(name || '').trim();
+  const code = t ? t.charCodeAt(t.length - 1) : 0;
+  const has = (code >= 0xac00 && code <= 0xd7a3) ? ((code - 0xac00) % 28) !== 0 : true;
+  return t + (has ? withBatchim : without);
+}
+
 const RADIO = {
   green: ['그린 플래그! 가세요.', '레이스 시작. 타이어 온도 올립니다.'],
-  overtake: ['좋아요, {p}위로 올라섰습니다!', '{n}을(를) 제쳤습니다. {p}위.', '깔끔한 추월! {p}위입니다.'],
+  overtake: ['좋아요, {p}위로 올라섰습니다!', '{n} 제쳤습니다. {p}위.', '깔끔한 추월! {p}위입니다.'],
   passed: ['{n}에게 자리를 내줬습니다. {p}위.', '밀렸습니다. {p}위로 내려갑니다.'],
   tyre: ['타이어가 떨어집니다. 피트 타이밍입니다.', '그립이 사라지고 있어요.'],
   rain: ['빗방울이 떨어집니다! 젖은 타이어가 필요합니다.', '비가 옵니다. 지금 들어갈까요?'],
@@ -411,8 +420,8 @@ const RADIO = {
   rainNow: ['비가 시작됐습니다! 젖은 타이어로 갈아타야 합니다.', '빗방울입니다. 그립이 사라집니다.'],
   dryingSoon: ['비가 그칩니다 — 1랩이면 노면이 마르기 시작합니다.', '곧 마릅니다. 슬릭 타이밍을 재세요.'],
   dryNow: ['노면이 마릅니다. 슬릭으로 나가면 몇 초를 법니다.'],
-  battle: ['{n}와(과) 접전 — 붙어 있습니다.', '{n}가 바로 뒤에 붙었습니다. 라인을 지키세요.'],
+  battle: ['{n} 접전 — 붙어 있습니다.', '{n} 바로 뒤에 붙었습니다. 라인을 지키세요.'],
   /* v1.8: how the fight ended, said once, only when it lasted */
-  battleWin: ['접전 승리 — {n}을(를) 막아냈습니다.', '자리를 지켰습니다. {n}을(를) 떼어냈습니다.'],
+  battleWin: ['접전 승리 — {n} 막아냈습니다.', '자리를 지켰습니다. {n} 떼어냈습니다.'],
   battleLost: ['접전 패 — {n}에게 자리를 내줬습니다.', '{n}에게 밀렸습니다. 다시 붙으세요.']
 };

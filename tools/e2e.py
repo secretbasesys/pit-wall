@@ -64,6 +64,18 @@ def run(p, W, H):
     tf = pg.evaluate("()=>getComputedStyle(document.querySelector('.tower .tn')).fontFamily")
     chk(tag, "board name in body sans", ("Apple SD Gothic" in tf or "Noto Sans" in tf or "Malgun" in tf), tf)
     chk(tag, "race has conditions", pg.evaluate("!!(APP.race.cond && APP.race.cond.surf && APP.race.cond.wind)"))
+    # v1.9: the day is drawn on the tarmac — flags, wind, strips, surface
+    vis = pg.evaluate("APP.race._vis || null")
+    chk(tag, "map draws flags", bool(vis) and vis["flags"] >= 5, json.dumps(vis, ensure_ascii=False))
+    chk(tag, "map draws wind", bool(vis) and vis["wind"] == pg.evaluate("APP.race.wind && APP.race.wind.kind"),
+        json.dumps(vis, ensure_ascii=False) if vis else "")
+    chk(tag, "map paints boost strips", bool(vis) and vis["zones"] >= 1 and vis["flow"], json.dumps(vis))
+    chk(tag, "map reads surface heat", bool(vis) and abs(vis["hot"] - max(0.0, min(1.0, (pg.evaluate("APP.race.cond.surf") - 32) / 14))) < 0.02,
+        json.dumps(vis) if vis else "")
+    chk(tag, "wind vector matches the wind", pg.evaluate(
+        """()=>{const R=APP.race,w=R.wind,c=R.cond;
+          if(!c||c.wind==='calm') return !w || w.kph===0;
+          return Math.abs(w.kph - c.kph)<1e-6 && (Math.abs(w.x)+Math.abs(w.y))>0.5;}"""))
     wxTxt = pg.inner_text("#rWx")
     chk(tag, "dry race chip shows heat", pg.evaluate("APP.race.weather.rainStart != null || document.getElementById('rWx').textContent.indexOf('℃') >= 0"), wxTxt)
     chk(tag, "wind in weather row", pg.evaluate("()=>{const t=document.getElementById('rWx2').textContent;return t.length>0;}"))
@@ -112,11 +124,19 @@ def run(p, W, H):
     chk(tag, "battle record counted", bool(bt) and bt["n"] == bt["w"] + bt["l"], str(bt))
     rm = pg.inner_text(".resHero .rmLine") if pg.query_selector(".resHero .rmLine") else ""
     chk(tag, "result says fights", "접전" in pg.inner_text(".resHero"), rm)
+    chk(tag, "every counted fight lasted 4s+", pg.evaluate(
+        """()=>{const L=(APP.race&&APP.race.battleLog)||[];
+          return L.every(b=>b.dur>=4.0);}"""),
+        str(pg.evaluate("(APP.race&&APP.race.battleLog||[]).length")))
+    chk(tag, "fights were real (close or a place changed)", pg.evaluate(
+        """()=>{const L=(APP.race&&APP.race.battleLog)||[];
+          return L.every(b=>b.minGap<=0.30);}"""))
     chk(tag, "result names overtake king", pg.query_selector(".resHero .rmKing") is not None,
         pg.inner_text(".resHero .rmKing") if pg.query_selector(".resHero .rmKing") else pg.inner_text(".resHero")[:80])
     chk(tag, "sponsor offers", len(pg.query_selector_all("[data-act='sign-sponsor']")) + len(pg.query_selector_all(".spNow")) >= 1)
-    chk(tag, "driver market", len(pg.query_selector_all("[data-act='sign-driver']")) >= 1,
-        str(len(pg.query_selector_all("[data-act='sign-driver']"))))
+    ndr = len(pg.query_selector_all("[data-act='sign-driver']"))
+    chk(tag, "driver market", ndr >= 1 or pg.evaluate("()=>driverOffers(APP.run).length===0"),
+        "%d cards, %d eligible" % (ndr, pg.evaluate("()=>driverOffers(APP.run).length")))
     chk(tag, "part offers", len(pg.query_selector_all("[data-act='part']")) == 3,
         str(len(pg.query_selector_all("[data-act='part']"))))
     pg.click("[data-act='part']"); pg.wait_for_timeout(400)
@@ -146,7 +166,18 @@ def run(p, W, H):
     pg.wait_for_timeout(1200)
     chk(tag, "gp result", pg.query_selector(".gpBest") is not None)
     chk(tag, "gp best saved", pg.evaluate("Object.keys(APP.meta.gp||{}).length") >= 1)
+    # v1.9: the grand prix card carries the fights and the field's overtaker
+    chk(tag, "gp card says fights", pg.query_selector(".gpBtl") is not None,
+        pg.inner_text(".gpBtl") if pg.query_selector(".gpBtl") else "")
+    chk(tag, "gp card names the overtaker", pg.query_selector(".gpKing") is not None,
+        pg.inner_text(".gpKing") if pg.query_selector(".gpKing") else "")
+    chk(tag, "gp card matches the race", pg.evaluate(
+        """()=>{const r=APP.gpResult; if(!r) return false;
+          return r.battles && r.battles.n===r.battles.w+r.battles.l &&
+                 (!r.overtakeKing || r.overtakeKing.n>0);}"""))
     pg.screenshot(path=f"{ROOT}/shots/e2e_{tag}_8gpresult.png")
+    ov3 = pg.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")
+    chk(tag, "no h-overflow gp result", ov3 <= 0, str(ov3))
     chk(tag, "no console errors", len(errs) == 0, json.dumps(errs, ensure_ascii=False)[:300])
     b.close()
 

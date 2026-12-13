@@ -763,12 +763,13 @@ const UI = {
             <div><b>${gp.weather.rain ? '비' : '건조'}${gp.cond ? ' · ' + gp.cond.surf + '℃' : ''}</b><span>오늘의 날씨</span></div>
             <div><b>${out.pos}</b><span>순위</span></div>
           </div>
-          ${out.res && out.res.battles ? `<p class="gpBtl">접전 <b>${out.res.battles.n}</b>회${out.res.battles.n ? ` · 승 ${out.res.battles.w} / 패 ${out.res.battles.l}` : ''}</p>` : ''}
+          ${out.battles ? `<p class="gpBtl">접전 <b>${out.battles.n}</b>회${out.battles.n ? ` · 승 ${out.battles.w} / 패 ${out.battles.l}` : ''}${out.battleMax ? ` · 최장 ${out.battleMax.toFixed(1)}초` : ''}</p>` : ''}
+          ${out.overtakeKing ? `<div class="gpKing">필드 추월왕 <b>${esc(out.overtakeKing.name)}</b> · ${out.overtakeKing.n}회${out.overtakeKing.isPlayer ? '<i>내가 최다 추월</i>' : ''}<span>내 추월 ${out.passes || 0}회</span></div>` : ''}
           <h2 class="sec">오늘의 기록</h2>
           <div class="gpBest">
             <span>최고 ${out.best != null ? fmtTime(out.best) : '—'}</span>
             <span>이번 ${out.time != null ? fmtTime(out.time) : '—'}</span>
-            <span>${out.best != null && out.time != null ? (out.time <= out.best ? '기록' : '+' + (out.time - out.best).toFixed(2) + '초') : ''}</span>
+            ${out.best != null && out.time != null ? `<span>${out.time <= out.best ? '기록' : '+' + (out.time - out.best).toFixed(2) + '초'}</span>` : ''}
           </div>
           <div class="standings gpList">
             <h3>결과</h3>

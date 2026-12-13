@@ -990,7 +990,16 @@ function finishGP(R) {
   let tw = 4 + Math.max(0, 9 - res.pos) + Math.min(6, Math.round((R.bonusMoney || 0) / 500));
   APP.meta.trophies += tw;
   saveMeta();
-  const out = { pos: res.pos, dnf: res.dnf, time, record, best: rec.best, runs: rec.runs, track: gp.track, res, trophies: tw, bestPos: rec.bestPos };
+  /* v1.9: the field's top overtaker and the fights of the day belong on the
+     grand prix card too, not only on the season result */
+  const passTable = R.cars.map(c => ({ name: c.name, n: c.passes || 0, isPlayer: !!c.isPlayer }))
+    .sort((x, y) => (y.n - x.n) || (x.isPlayer === y.isPlayer ? 0 : x.isPlayer ? -1 : 1));
+  const overtakeKing = passTable.length && passTable[0].n > 0 ? passTable[0] : null;
+  const battles = { n: R.battleN || 0, w: R.battleW || 0, l: R.battleL || 0 };
+  const longest = R.battleLog && R.battleLog.length ? Math.max.apply(null, R.battleLog.map(b => b.dur || 0)) : 0;
+  const out = { pos: res.pos, dnf: res.dnf, time, record, best: rec.best, runs: rec.runs, track: gp.track, res, trophies: tw, bestPos: rec.bestPos,
+    overtakeKing, battles, battleMax: Math.round(longest * 10) / 10, passes: R.player.passes || 0,
+    cond: gp.cond || R.cond || null };
   APP.gpResult = out;
   return out;
 }

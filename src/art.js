@@ -202,6 +202,14 @@ function trackLayer(T, w, h, dpr) {
     g.fillRect(0, 0, w, h);
   }
   const rw = Math.max(10, Math.min(30, Math.min(w, h) * 0.064));
+  /* the racing line as one path, reused every frame by the surface paint
+     (heat, wet sheen) so the per-frame cost is a single stroke */
+  const roadPath = new Path2D();
+  for (let i = 0; i < T.n; i += 2) {
+    const X = p.px(T.x[i]), Y = p.py(T.y[i]);
+    if (i === 0) roadPath.moveTo(X, Y); else roadPath.lineTo(X, Y);
+  }
+  roadPath.closePath();
   // road: ink edge then paper surface
   const line = (lw, col) => {
     g.beginPath();
@@ -240,28 +248,40 @@ function trackLayer(T, w, h, dpr) {
     g.moveTo(X - nx * d, Y - ny * d); g.lineTo(X - nx * (d + rw * 0.24), Y - ny * (d + rw * 0.24));
     g.stroke();
   }
-  /* ---- boost zones: glow chevrons painted down each long straight ----
-     a pass on a straight is where the cheap thrill is, so the straight says so */
+  /* ---- boost zones: neon strips painted down each long straight ----
+     a pass on a straight is where the cheap thrill is, so the straight says
+     so: a warm bed, two rails and a chevron lane that the frame loop keeps
+     flowing (drawZoneFlow), so a boost zone reads as somewhere to be at speed */
+  const zonePaints = [];
   if (T.zones && T.zones.length) {
     T.zones.forEach(q => {
-      /* a warm dashed strip down the middle of the straight, with a few
-         chevrons on it: it says "boost here" without turning the road into
-         hazard tape */
-      g.save();
-      g.beginPath();
+      const path = new Path2D();
       const steps = clamp(Math.round(q.len * p.sc / 2.2), 2, 220);
       for (let k2 = 0; k2 <= steps; k2++) {
         const i = idxOf(T, q.s0 + q.len * k2 / steps);
         const X = p.px(T.x[i]), Y = p.py(T.y[i]);
-        if (k2 === 0) g.moveTo(X, Y); else g.lineTo(X, Y);
+        if (k2 === 0) path.moveTo(X, Y); else path.lineTo(X, Y);
       }
-      g.strokeStyle = 'rgba(217,154,43,0.30)';
-      g.lineWidth = Math.max(1.4, rw * 0.11);
-      g.setLineDash([5, 9]);
+      zonePaints.push({ path, lenPx: Math.max(24, q.len * p.sc) });
+      g.save();
       g.lineCap = 'butt';
-      g.stroke();
+      /* a soft glow under the strip, then the bed it sits on */
+      g.strokeStyle = 'rgba(255,186,64,0.10)';
+      g.lineWidth = rw * 0.92;
+      g.stroke(path);
+      g.strokeStyle = 'rgba(217,154,43,0.16)';
+      g.lineWidth = rw * 0.56;
+      g.stroke(path);
+      /* two rails, so the strip has edges you can see from across the map */
+      g.strokeStyle = 'rgba(255,196,86,0.55)';
+      g.lineWidth = Math.max(1.5, rw * 0.13);
+      g.setLineDash([7, 10]);
+      g.stroke(path);
       g.setLineDash([]);
-      g.restore();
+      g.strokeStyle = 'rgba(255,249,226,0.70)';
+      g.lineWidth = Math.max(0.7, rw * 0.045);
+      g.stroke(path);
+      /* chevrons down the middle: which way the boost runs */
       const pxStep = Math.max(44, rw * 3.0);
       const stepM = pxStep / Math.max(0.0001, p.sc);
       for (let d = stepM * 0.5; d < q.len - stepM * 0.2; d += stepM) {
@@ -273,7 +293,7 @@ function trackLayer(T, w, h, dpr) {
         g.translate(X, Y); g.rotate(ang);
         g.lineJoin = 'miter';
         g.lineCap = 'butt';
-        g.strokeStyle = 'rgba(217,154,43,0.50)';
+        g.strokeStyle = 'rgba(255,205,105,0.62)';
         g.lineWidth = Math.max(1.1, rw * 0.065);
         for (let k2 = 0; k2 < 2; k2++) {
           const ox = (k2 - 0.5) * clen * 1.35;
@@ -285,6 +305,34 @@ function trackLayer(T, w, h, dpr) {
         }
         g.restore();
       }
+      g.restore();
+    });
+  }
+
+  /* ---- v1.9: where the flags stand --------------------------------------
+     one line of them down the outside of the circuit, evenly spaced, so the
+     wind has something to blow against wherever you look on the map */
+  const flags = [];
+  const cxP = p.px((T.minx + T.maxx) / 2), cyP = p.py((T.miny + T.maxy) / 2);
+  const nFlag = Math.min(w, h) < 320 ? 5 : Math.min(w, h) < 420 ? 6 : 8;
+  for (let k = 0; k < nFlag; k++) {
+    const i = idxOf(T, T.len * (0.055 + k / nFlag));
+    const X0 = p.px(T.x[i]), Y0 = p.py(T.y[i]);
+    let nx = -T.hy[i], ny = T.hx[i];
+    if ((X0 - cxP) * nx + (Y0 - cyP) * ny < 0) { nx = -nx; ny = -ny; }
+    const d = rw * 0.62 + 3;
+    flags.push({ X: X0 + nx * d, Y: Y0 + ny * d, nx, ny, k });
+  }
+  /* standing water: pale patches that catch the light when the track is wet */
+  const puddles = [];
+  for (let k = 0; k < 7; k++) {
+    const i = idxOf(T, T.len * (0.13 + k * 0.121));
+    const nx = -T.hy[i], ny = T.hx[i];
+    const off = ((k % 3) - 1) * rw * 0.22;
+    puddles.push({
+      X: p.px(T.x[i]) + nx * off, Y: p.py(T.y[i]) + ny * off,
+      ang: Math.atan2(T.hy[i], T.hx[i]), rw,
+      a: 0.55 + (k % 4) * 0.13, ph: k * 1.7
     });
   }
 
@@ -373,7 +421,7 @@ function trackLayer(T, w, h, dpr) {
     g.fillRect(-cw * rows2 - postW * 0.4, yy - postL / 2, postW, Math.max(1, postL * 0.3));
   });
   g.restore();
-  LAYER[key] = { c, proj: p, rw, pit };
+  LAYER[key] = { c, proj: p, rw, pit, roadPath, zonePaints, flags, puddles };
   return LAYER[key];
 }
 
@@ -875,6 +923,18 @@ function drawPops(g, R, p) {
     g.save();
     g.globalAlpha = k < 0.15 ? k / 0.15 : 1 - (k - 0.15) / 0.85;
     g.textAlign = 'center'; g.textBaseline = 'middle';
+    /* v1.9: a won fight gets a ring under the words, so the moment has weight */
+    if (q.ring) {
+      g.save();
+      g.globalAlpha = Math.max(0, 1 - k) * 0.75;
+      g.strokeStyle = q.col || PAL.gold;
+      g.lineWidth = big ? 2.2 : 1.6;
+      g.beginPath();
+      g.arc(X, Y + (big ? 6 : 4), (big ? 17 : 12) * (0.45 + k * 1.05), 0, 6.283);
+      g.stroke();
+      g.restore();
+      g.globalAlpha = k < 0.15 ? k / 0.15 : 1 - (k - 0.15) / 0.85;
+    }
     g.font = '700 ' + (big ? 13 : 10) + 'px PWNum, Oswald, sans-serif';
     g.lineWidth = big ? 3.4 : 3; g.strokeStyle = 'rgba(27,23,18,0.9)';
     g.strokeText(q.text, X, Y);
@@ -889,6 +949,280 @@ function drawPops(g, R, p) {
   }
 }
 
+/* ---- v1.9: the road says what the day is like --------------------------
+   Surface heat, cold and water are read off the same numbers the physics
+   uses (R.cond.surf, R.weather.wet), so the paint never promises something
+   the tyres do not feel. Hot: warm tar and a shimmer riding it. Cold: a
+   paler, blue-grey road with a frost line on its edge. Wet: a sheen down the
+   racing line and standing water that catches the light. */
+function drawSurface(g, R, L, w, h, tNow) {
+  const surf = R.cond ? R.cond.surf : 30;
+  const wet = R.weather.wet || 0;
+  const hot = clamp((surf - 32) / 14, 0, 1);      // 32 → 46 ℃
+  const cold = clamp((26 - surf) / 8, 0, 1);      // 26 → 18 ℃
+  const T = R.T;
+  g.save();
+  g.lineJoin = 'round'; g.lineCap = 'round';
+  if (hot > 0.02) {
+    g.strokeStyle = 'rgba(198,104,32,' + (0.05 + 0.13 * hot).toFixed(3) + ')';
+    g.lineWidth = L.rw * 1.02;
+    g.stroke(L.roadPath);
+  }
+  if (cold > 0.02) {
+    g.strokeStyle = 'rgba(96,140,168,' + (0.05 + 0.13 * cold).toFixed(3) + ')';
+    g.lineWidth = L.rw * 1.02;
+    g.stroke(L.roadPath);
+  }
+  /* heat haze: thin warm bands riding the tar, out of phase, so the asphalt
+     looks like it has been in the sun all afternoon */
+  if (hot > 0.06 && wet < 0.18) {
+    for (let k = 0; k < 3; k++) {
+      const ph = tNow * (0.7 + k * 0.27) + k * 2.1;
+      const amp = L.rw * (0.16 + k * 0.05);
+      g.strokeStyle = 'rgba(255,216,146,' + (0.05 + 0.09 * hot).toFixed(3) + ')';
+      g.lineWidth = Math.max(0.85, L.rw * (0.05 + k * 0.022));
+      g.beginPath();
+      for (let i = 0; i <= T.n; i += 6) {
+        const j = i % T.n;
+        const nx = -T.hy[j], ny = T.hx[j];
+        const off = Math.sin(j * 0.035 + ph) * amp;
+        const X = L.proj.px(T.x[j]) + nx * off, Y = L.proj.py(T.y[j]) + ny * off;
+        if (i === 0) g.moveTo(X, Y); else g.lineTo(X, Y);
+      }
+      g.stroke();
+    }
+  }
+  /* frost: a pale line along the outside edge of a cold track */
+  if (cold > 0.40 && wet < 0.25) {
+    g.strokeStyle = 'rgba(238,248,252,' + (0.10 + 0.16 * cold).toFixed(3) + ')';
+    g.lineWidth = Math.max(1, L.rw * 0.09);
+    g.setLineDash([9, 7]);
+    g.stroke(L.roadPath);
+    g.setLineDash([]);
+  }
+  /* wet: the tar goes dark, then a cool sheen and the sky caught on it */
+  if (wet > 0.08) {
+    const a = clamp((wet - 0.07) / 0.75, 0, 1);
+    g.strokeStyle = 'rgba(44,64,76,' + (0.14 + 0.42 * a).toFixed(3) + ')';
+    g.lineWidth = L.rw * 1.0;
+    g.stroke(L.roadPath);
+    g.strokeStyle = 'rgba(226,244,250,' + (0.08 + 0.24 * a).toFixed(3) + ')';
+    g.lineWidth = L.rw * 0.68;
+    g.stroke(L.roadPath);
+    /* the sky caught on the tar: a narrow, brighter reflection down the middle */
+    g.strokeStyle = 'rgba(244,252,255,' + (0.10 + 0.22 * a).toFixed(3) + ')';
+    g.lineWidth = Math.max(1.2, L.rw * 0.16);
+    g.stroke(L.roadPath);
+    for (const q of L.puddles) {
+      const pulse = 0.55 + 0.45 * Math.sin(tNow * 1.5 + q.ph);
+      g.globalAlpha = clamp((0.16 + 0.30 * a) * pulse, 0, 0.55);
+      g.fillStyle = 'rgba(240,252,255,1)';
+      g.beginPath();
+      g.ellipse(q.X, q.Y, L.rw * 0.30 * q.a, L.rw * 0.12 * q.a, q.ang, 0, 6.283);
+      g.fill();
+    }
+    g.globalAlpha = 1;
+  }
+  g.restore();
+}
+
+/* the boost strips are alive: rails of light flow down them at the pace the
+   car is going, and one bright dash sweeps the whole strip and loops, so a
+   long straight tells you it is a place to be at speed */
+function drawZoneFlow(g, R, L, tNow) {
+  const zs = L.zonePaints;
+  if (!zs || !zs.length) return;
+  const v = clamp((R.player ? R.player.v : 0) / 70, 0, 1);
+  g.save();
+  g.lineCap = 'butt';
+  for (const z of zs) {
+    const flow = (tNow * (26 + 34 * v)) % 22;
+    g.setLineDash([11, 11]);
+    g.lineDashOffset = -flow;
+    g.strokeStyle = 'rgba(255,199,86,0.60)';
+    g.lineWidth = Math.max(1.5, L.rw * 0.15);
+    g.stroke(z.path);
+    g.strokeStyle = 'rgba(255,250,230,0.78)';
+    g.lineWidth = Math.max(0.75, L.rw * 0.05);
+    g.stroke(z.path);
+    /* one bright band running the length of the strip */
+    const sweep = z.lenPx * 1.12;
+    g.setLineDash([Math.max(12, z.lenPx * 0.09), sweep]);
+    g.lineDashOffset = -((tNow * z.lenPx * 0.20) % sweep);
+    g.globalAlpha = 0.55;
+    g.strokeStyle = '#fff6d6';
+    g.lineWidth = Math.max(2, L.rw * 0.20);
+    g.stroke(z.path);
+    g.globalAlpha = 1;
+  }
+  g.setLineDash([]);
+  g.restore();
+}
+
+/* ---- v1.9: the wind, drawn --------------------------------------------
+   Flags down the outside of the circuit stream the way the air is moving,
+   each with a couple of gust chevrons chasing off downwind, and a few thin
+   streaks cross the map on the same heading. A calm day leaves the flags
+   hanging, so the absence of wind is something you can see too. */
+function drawWindTrack(g, R, L, w, h, tNow) {
+  const W = R.wind;
+  const moving = !!(W && W.kph > 0 && W.ang != null);
+  const ax = moving ? W.x : 0, ay = moving ? W.y : 0;
+  const px = moving ? -W.y : 0, py = moving ? W.x : 0;
+  const col = !moving ? PAL.ink3 : W.kind === 'head' ? PAL.red2 : W.kind === 'tail' ? PAL.teal : PAL.gold2;
+  /* the air itself: thin streaks crossing the map downwind, each with a
+     bright head, so the direction reads even before you find a flag */
+  if (moving) {
+    const strength = clamp(W.kph / 22, 0, 1);
+    const nS = 7 + Math.round(strength * 4);
+    const span = w + h + 220;
+    g.save();
+    g.lineCap = 'round';
+    for (let k = 0; k < nS; k++) {
+      const h1 = ((k * 53) % 97) / 97, h2 = ((k * 31 + 11) % 89) / 89;
+      const len = 26 + 54 * strength;
+      const drift = tNow * (16 + 40 * strength);
+      const x0 = (h1 * w + ax * drift + span * 3) % span - 110;
+      const y0 = (h2 * h + ay * drift + span * 3) % span - 110;
+      g.strokeStyle = 'rgba(255,252,240,' + (0.09 + 0.11 * strength).toFixed(3) + ')';
+      g.lineWidth = 1.1;
+      g.beginPath();
+      g.moveTo(x0, y0);
+      g.lineTo(x0 + ax * len, y0 + ay * len);
+      g.stroke();
+      g.strokeStyle = 'rgba(255,255,250,' + (0.14 + 0.16 * strength).toFixed(3) + ')';
+      g.lineWidth = 1.6;
+      g.beginPath();
+      g.moveTo(x0 + ax * len * 0.55, y0 + ay * len * 0.55);
+      g.lineTo(x0 + ax * len, y0 + ay * len);
+      g.stroke();
+    }
+    g.restore();
+  }
+  /* the flags */
+  for (const f of L.flags || []) {
+    const pole = clamp(L.rw * 0.95, 7, 16);
+    const size = clamp(L.rw * 0.76, 6, 13);
+    const bx = f.X + f.nx * pole, by = f.Y + f.ny * pole;
+    g.save();
+    g.strokeStyle = 'rgba(27,23,18,0.72)';
+    g.lineWidth = Math.max(1.2, L.rw * 0.06);
+    g.beginPath();
+    g.moveTo(f.X, f.Y);
+    g.lineTo(bx, by);
+    g.stroke();
+    g.fillStyle = 'rgba(27,23,18,0.65)';
+    g.beginPath(); g.arc(f.X, f.Y, Math.max(1.2, L.rw * 0.07), 0, 6.283); g.fill();
+    if (moving) {
+      /* an arrow off the pole top, pointing downwind, with two gusts behind it:
+         at map scale a wedge of colour says nothing, an arrow says which way */
+      const gust = 0.90 + 0.10 * Math.sin(tNow * (4.4 + (f.k % 3) * 0.9) + f.k * 1.3);
+      const tipD = size * 1.7 * gust;
+      const tipx = bx + ax * tipD, tipy = by + ay * tipD;
+      const hw = size * 0.52;
+      g.globalAlpha = 0.95;
+      g.strokeStyle = col;
+      g.lineWidth = Math.max(1.3, L.rw * 0.075);
+      g.lineCap = 'round'; g.lineJoin = 'round';
+      g.beginPath();
+      g.moveTo(bx, by);
+      g.lineTo(tipx, tipy);
+      g.stroke();
+      g.beginPath();
+      g.moveTo(tipx - ax * size * 0.60 + px * hw, tipy - ay * size * 0.60 + py * hw);
+      g.lineTo(tipx, tipy);
+      g.lineTo(tipx - ax * size * 0.60 - px * hw, tipy - ay * size * 0.60 - py * hw);
+      g.stroke();
+      /* two gusts chasing off downwind, fading as they go */
+      for (let k = 0; k < 2; k++) {
+        const run = size * 3.2;
+        const ph = (tNow * 17 + k * 8 + f.k * 5) % run;
+        const gx = bx + ax * (size * 1.1 + ph), gy = by + ay * (size * 1.1 + ph);
+        const wd = size * 0.38;
+        g.globalAlpha = 0.55 * (1 - ph / run);
+        g.strokeStyle = col;
+        g.lineWidth = Math.max(0.9, L.rw * 0.05);
+        g.beginPath();
+        g.moveTo(gx - ax * size * 0.38 - px * wd, gy - ay * size * 0.38 - py * wd);
+        g.lineTo(gx, gy);
+        g.lineTo(gx - ax * size * 0.38 + px * wd, gy - ay * size * 0.38 + py * wd);
+        g.stroke();
+      }
+    } else {
+      /* calm: the flag hangs limp off the pole */
+      g.strokeStyle = 'rgba(109,95,75,0.85)';
+      g.lineWidth = Math.max(1.2, L.rw * 0.05);
+      g.beginPath();
+      g.moveTo(bx, by);
+      g.quadraticCurveTo(bx + size * 0.18, by + size * 0.55, bx + size * 0.10, by + size * 0.95);
+      g.stroke();
+    }
+    g.restore();
+  }
+}
+
+/* a pass is felt: a double ring and a burst of spokes off the car, plus a
+   cream smear behind it where it came from */
+function drawPassBurst(g, X, Y, ang, carW, age) {
+  const fade = clamp(1 - age, 0, 1);
+  g.save();
+  g.globalAlpha = fade * 0.85;
+  g.strokeStyle = PAL.gold;
+  g.lineWidth = 1.5;
+  for (let k = 0; k < 12; k++) {
+    const a2 = k * 0.5236 + age * 1.3;
+    const r0 = carW * (0.66 + age * 1.15);
+    const r1 = r0 + carW * (0.42 + 0.30 * ((k * 7) % 5) / 4);
+    g.beginPath();
+    g.moveTo(X + Math.cos(a2) * r0, Y + Math.sin(a2) * r0);
+    g.lineTo(X + Math.cos(a2) * r1, Y + Math.sin(a2) * r1);
+    g.stroke();
+  }
+  g.globalAlpha = fade * 0.42;
+  g.strokeStyle = PAL.cream;
+  g.lineWidth = Math.max(1.4, carW * 0.14);
+  g.beginPath();
+  g.moveTo(X - Math.cos(ang) * carW * 0.55, Y - Math.sin(ang) * carW * 0.55);
+  g.lineTo(X - Math.cos(ang) * carW * (1.5 + age * 2.4), Y - Math.sin(ang) * carW * (1.5 + age * 2.4));
+  g.stroke();
+  g.restore();
+}
+
+/* the moment a fight was decided: a coloured wash from the edges and one
+   band of light sweeping the map. No camera shake — the map stays readable;
+   the hit is felt at the edges. */
+function drawFlash(g, R, w, h) {
+  if (!R.flash) return;
+  const age = (nowMs() - R.flash.t0) / 620;
+  if (age < 0 || age >= 1) { R.flash = null; return; }
+  const win = !!R.flash.win;
+  const c = win ? '217,154,43' : '207,58,43';
+  if (!R._flashGrad || R._flashGrad.w !== w || R._flashGrad.h !== h) {
+    const gr = g.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.26, w / 2, h / 2, Math.hypot(w, h) * 0.58);
+    gr.addColorStop(0, 'rgba(' + c + ',0)');
+    gr.addColorStop(1, 'rgba(' + c + ',1)');
+    R._flashGrad = { w, h, win, g: gr };
+  } else if (R._flashGrad.win !== win) {
+    R._flashGrad = null;
+    return drawFlash(g, R, w, h);
+  }
+  g.save();
+  g.globalAlpha = (1 - age) * 0.40;
+  g.fillStyle = R._flashGrad.g;
+  g.fillRect(0, 0, w, h);
+  const bx = -w * 0.35 + age * w * 2.1;
+  g.globalAlpha = (1 - age) * 0.30;
+  g.fillStyle = '#fff6d8';
+  g.beginPath();
+  g.moveTo(bx, 0);
+  g.lineTo(bx + w * 0.14, 0);
+  g.lineTo(bx + w * 0.14 - h * 0.32, h);
+  g.lineTo(bx - h * 0.32, h);
+  g.closePath();
+  g.fill();
+  g.restore();
+}
+
 function drawRace(cv, R, tNow, dpr) {
   const { w, h } = fitCanvas(cv, dpr);
   const g = cv.getContext('2d');
@@ -900,6 +1234,20 @@ function drawRace(cv, R, tNow, dpr) {
   g.drawImage(L.c, 0, 0, w, h);
   const rw = L.rw;
   R._cvW = w; R._cvH = h;
+  /* ---- v1.9: the day on the tarmac, the boost strips, and the wind ---- */
+  drawSurface(g, R, L, w, h, tNow);
+  drawZoneFlow(g, R, L, tNow);
+  drawWindTrack(g, R, L, w, h, tNow);
+  /* read back by the tests: what the map is actually showing this frame */
+  R._vis = {
+    flags: (L.flags || []).length,
+    wind: (R.wind && R.wind.kph > 0) ? R.wind.kind : 'calm',
+    hot: +(clamp(((R.cond ? R.cond.surf : 30) - 32) / 14, 0, 1)).toFixed(2),
+    cold: +(clamp((26 - (R.cond ? R.cond.surf : 30)) / 8, 0, 1)).toFixed(2),
+    wet: +(R.weather.wet || 0).toFixed(2),
+    zones: (L.zonePaints || []).length,
+    flow: (L.zonePaints || []).length > 0
+  };
   /* the car is now smaller than the road is wide: the track reads as a track
      and a pack runs down it instead of filling it up */
   const carW = clamp(rw * 0.88, 10, 16);
@@ -1063,7 +1411,8 @@ function drawRace(cv, R, tNow, dpr) {
   // skid marks, smoke, sparks, and the pass pop-ups over the cars
   drawParts(g, R, p, rw);
   drawPops(g, R, p);
-  /* nitro: pale streaks raking in from the edges while the boost burns */
+  /* nitro: pale streaks raking in from the edges while the boost burns, a
+     trail of chevrons in the car's wake, and a cool wash at the rim */
   if (me.boostT > 0) {
     const bk = clamp(me.boostT / 2.2, 0, 1);
     const rnd0 = mulberry32(Math.floor(tNow * 22) + 7);
@@ -1083,6 +1432,39 @@ function drawRace(cv, R, tNow, dpr) {
       g.stroke();
     }
     g.restore();
+    /* v1.9: chevrons walking backwards through the wake */
+    if (me._X != null) {
+      const aN = me._ang || 0;
+      const nxN = -Math.sin(aN), nyN = Math.cos(aN);
+      g.save();
+      g.strokeStyle = 'rgba(176,238,255,0.9)';
+      g.lineCap = 'round';
+      for (let k = 0; k < 3; k++) {
+        const d0 = carW * (1.15 + k * 1.25) + ((tNow * 34 + k * 13) % 9);
+        const cxN = me._X - Math.cos(aN) * d0, cyN = me._Y - Math.sin(aN) * d0;
+        const tip = carW * 0.34;
+        g.globalAlpha = 0.72 - k * 0.18;
+        g.lineWidth = Math.max(1.2, carW * 0.09);
+        g.beginPath();
+        g.moveTo(cxN - nxN * carW * 0.30 - Math.cos(aN) * tip, cyN - nyN * carW * 0.30 - Math.sin(aN) * tip);
+        g.lineTo(cxN, cyN);
+        g.lineTo(cxN + nxN * carW * 0.30 - Math.cos(aN) * tip, cyN + nyN * carW * 0.30 - Math.sin(aN) * tip);
+        g.stroke();
+      }
+      g.restore();
+    }
+    /* the rim cools down, so the speed reads at the edges of the eye too */
+    if (!R._nitroVig || R._nitroVig.w !== w || R._nitroVig.h !== h) {
+      const vg = g.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.30, w / 2, h / 2, Math.max(w, h) * 0.74);
+      vg.addColorStop(0, 'rgba(110,210,255,0)');
+      vg.addColorStop(1, 'rgba(86,176,255,1)');
+      R._nitroVig = { w, h, g: vg };
+    }
+    g.save();
+    g.globalAlpha = (0.08 + 0.16 * bk) * (0.7 + 0.3 * Math.sin(tNow * 9));
+    g.fillStyle = R._nitroVig.g;
+    g.fillRect(0, 0, w, h);
+    g.restore();
   }
 
   // pass ring around my car
@@ -1100,6 +1482,8 @@ function drawRace(cv, R, tNow, dpr) {
       g.font = '700 13px PWNum, Oswald, sans-serif'; g.textAlign = 'center';
       g.fillText('P' + R.highlight.to, X, Y - carW * 0.75 - age * 12);
       g.restore();
+      /* v1.9: the burst, so the move is felt and not only noted */
+      if (R.highlight.type === 'pass') drawPassBurst(g, X, Y, me._ang || 0, carW, age);
     } else R.highlight = null;
   }
   if (R.phase === 'grid' || (R.goT != null && (R.t - R.goT) < 1.0)) {
@@ -1185,6 +1569,8 @@ function drawRace(cv, R, tNow, dpr) {
       g.restore();
     }
   }
+  /* v1.9: a fight that was just decided washes the map, once */
+  drawFlash(g, R, w, h);
 }
 
 /* what the strip is showing right now — read by the draw code and by tests */
