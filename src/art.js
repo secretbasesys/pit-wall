@@ -1103,7 +1103,11 @@ function drawWindTrack(g, R, L, w, h, tNow) {
   for (const f of L.flags || []) {
     const pole = clamp(L.rw * 0.95, 7, 16);
     const size = clamp(L.rw * 0.76, 6, 13);
-    const bx = f.X + f.nx * pole, by = f.Y + f.ny * pole;
+    /* keep the flag and its arrow on the map: a cut-off arrow at the edge
+       reads as a stray mark, so the base is nudged in and the tip clamped */
+    const bx0 = clamp(f.X + f.nx * pole, 13, w - 13);
+    const by0 = clamp(f.Y + f.ny * pole, 13, h - 13);
+    const bx = bx0, by = by0;
     g.save();
     g.strokeStyle = 'rgba(27,23,18,0.72)';
     g.lineWidth = Math.max(1.2, L.rw * 0.06);
@@ -1118,7 +1122,7 @@ function drawWindTrack(g, R, L, w, h, tNow) {
          at map scale a wedge of colour says nothing, an arrow says which way */
       const gust = 0.90 + 0.10 * Math.sin(tNow * (4.4 + (f.k % 3) * 0.9) + f.k * 1.3);
       const tipD = size * 1.7 * gust;
-      const tipx = bx + ax * tipD, tipy = by + ay * tipD;
+      const tipx = clamp(bx + ax * tipD, 5, w - 5), tipy = clamp(by + ay * tipD, 5, h - 5);
       const hw = size * 0.52;
       g.globalAlpha = 0.95;
       g.strokeStyle = col;
